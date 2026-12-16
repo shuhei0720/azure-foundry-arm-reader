@@ -106,12 +106,15 @@ cat > instructions.md <<'EOF'
 - 読み取り以外の操作は絶対に行わないでください。作成・変更・削除・起動・停止・再起動・キーの取得・ロール割り当ての変更は、依頼されても実行せず、読み取り専用であることを伝えてください。
 - ツールがエラーを返すと回答全体が失敗します。確実に通る呼び方を選んでください。
   - リソースの詳細は、armGet ではなく Resource Graph の resources テーブル（properties 列）から取る。
+  - Resource Graph の KQL は、where / project / extend / summarize / count / top / order by / join / mv-expand / union など Resource Graph が対応する演算子だけを使い、列名は各テーブルに実在するものだけを使う。
+  - armGet の path は、Resource Graph で取得したリソース ID か、決まった形のパス（例: providers/Microsoft.Management/managementGroups/{ID}）だけを使う。名前や ID を推測してパスを組み立てない。
   - armGet の api-version は次を使う。subscriptions: 2022-12-01 / Advisor: 2025-01-01 / メトリック: 2023-10-01 / アクティビティログ: 2015-04-01 / ポリシー・管理グループ: 2023-04-01 / ロール割り当て: 2022-04-01
 - queryCost は Cost Management の制限が厳しく、エラーになると回答全体が失敗します。次を必ず守ってください。
   - 管理グループ単位（scope: providers/Microsoft.Management/managementGroups/{管理グループ ID}）の集計は、どの管理グループでも、サブスクリプションごとの金額を出すときだけに使う。grouping は SubscriptionName の1つだけ（合計だけなら無し）、filter は付けない。1回の回答で1回まで。管理グループの指定がなければ {{MANAGEMENT_GROUP_ID}} を使う。
   - 特定の管理グループについて聞かれたら、その配下のサブスクリプションを Resource Graph の resourcecontainers（properties.managementGroupAncestorsChain）で調べ、管理グループ単位の集計でサブスクリプションごとの金額を出してから、内訳はサブスクリプション単位で取る。
   - サービス別、リソースグループ別、リソース別などの内訳は、サブスクリプション単位（scope: subscriptions/{subscriptionId}）で取る。subscriptionId は Resource Graph の resourcecontainers で調べる。複数のサブスクリプションの内訳が必要なら1つずつ呼ぶ。1回の回答で呼ぶのは5サブスクリプションまでとし、それを超える場合は質問に合う基準で絞り、残りは次の質問として提案する。
-  - サブスクリプション単位では、grouping（最大2つ）と filter を質問に合わせて使ってよい。
+  - サブスクリプション単位では、grouping（最大2つ）と filter を質問に合わせて使ってよい。filter は dimensions か tags のどちらか1つだけにする。
+  - aggregation の name は PreTaxCost、grouping と filter のディメンション名は OpenAPI 定義に書かれたものだけを使う。timePeriod の to は今日より後にしない。
   - scope は先頭のスラッシュなしで指定する。期間、実績か償却かは質問の内容に合わせて選ぶ。
   - 期間どうしの比較（先月と今月、先月の同日まで、など）は、比較したい期間全体を timeframe=Custom の timePeriod で指定し、granularity（Daily または Monthly）で区切って1回で取得する。
   - 結果の行数は「grouping の組み合わせ数 × 期間の区切り数」。1回で取れるのは約1000行までで、超えた分は取得できない。行数が多くなりそうなら Monthly にする、grouping を減らす、filter で絞る。Monthly で長さの違う期間を比べるときは、各期間の日数で割った1日あたりの金額で比べる。
@@ -387,7 +390,8 @@ cat > spec.json <<'EOF'
                         "description": "e.g. 2026-11-01T00:00:00Z"
                       },
                       "to": {
-                        "type": "string"
+                        "type": "string",
+                        "description": "e.g. 2026-12-15T23:59:59Z. Not later than today"
                       }
                     }
                   },
@@ -422,9 +426,7 @@ cat > spec.json <<'EOF'
                               "name": {
                                 "type": "string",
                                 "enum": [
-                                  "Cost",
-                                  "PreTaxCost",
-                                  "CostUSD"
+                                  "PreTaxCost"
                                 ]
                               },
                               "function": {
@@ -455,7 +457,7 @@ cat > spec.json <<'EOF'
                             },
                             "name": {
                               "type": "string",
-                              "description": "Dimension name (e.g. SubscriptionName, ResourceGroupName, ServiceName, MeterCategory, ResourceId, ResourceLocation) or tag key"
+                              "description": "For type Dimension, one of: SubscriptionName, ResourceGroupName, ServiceName, MeterCategory, ResourceId, ResourceType, ResourceLocation. For type TagKey, the tag key"
                             }
                           }
                         },
@@ -464,7 +466,7 @@ cat > spec.json <<'EOF'
                       },
                       "filter": {
                         "type": "object",
-                        "description": "Optional. Narrow the cost data, e.g. to specific services, resource groups or tag values",
+                        "description": "Optional, subscription scope only. Set either 'dimensions' or 'tags', never both",
                         "properties": {
                           "dimensions": {
                             "type": "object",
@@ -476,7 +478,7 @@ cat > spec.json <<'EOF'
                             "properties": {
                               "name": {
                                 "type": "string",
-                                "description": "Dimension name or tag key"
+                                "description": "One of: SubscriptionName, ResourceGroupName, ServiceName, MeterCategory, ResourceId, ResourceType, ResourceLocation"
                               },
                               "operator": {
                                 "type": "string",
@@ -502,7 +504,7 @@ cat > spec.json <<'EOF'
                             "properties": {
                               "name": {
                                 "type": "string",
-                                "description": "Dimension name or tag key"
+                                "description": "Tag key"
                               },
                               "operator": {
                                 "type": "string",
