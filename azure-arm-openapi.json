@@ -15,7 +15,7 @@
       "post": {
         "operationId": "queryResourceGraph",
         "summary": "Run an Azure Resource Graph KQL query",
-        "description": "Query Azure resources with KQL across the whole tenant. Do not specify subscriptions: omit both 'subscriptions' and 'managementGroups' to search every subscription the identity can read, or set managementGroups to the tenant root management group. Use tables such as resources, resourcecontainers (subscriptions, resource groups, management groups: type == 'microsoft.management/managementgroups'), policyresources (policy assignments, definitions, compliance states, exemptions), advisorresources, securityresources, healthresources. Always use 'project' and 'limit' (100 or less).",
+        "description": "Query Azure resources with KQL across the whole tenant. Omit 'subscriptions' and 'managementGroups' to search every subscription the identity can read. Tables: resources (all resources, with full 'properties'), resourcecontainers (subscriptions, resource groups, management groups: type == 'microsoft.management/managementgroups'), policyresources (policy assignments, definitions, compliance states, exemptions), advisorresources, securityresources, healthresources, authorizationresources. Select only the columns you need with 'project'. Use 'summarize' for counts and aggregations instead of listing rows. One call returns at most 1000 rows; if the response has '$skipToken', more rows exist and can be fetched by passing it in options.",
         "parameters": [
           {
             "name": "api-version",
@@ -45,11 +45,11 @@
                     "items": {
                       "type": "string"
                     },
-                    "description": "Usually omit. Only set to narrow the search."
+                    "description": "Usually omit. Set only to narrow the search to specific subscription IDs."
                   },
                   "query": {
                     "type": "string",
-                    "description": "KQL query, e.g. resources | where type =~ 'microsoft.compute/virtualmachines' | project name, location, resourceGroup | limit 50"
+                    "description": "KQL query, e.g. resources | where type =~ 'microsoft.compute/virtualmachines' and location =~ 'japaneast' | project name, resourceGroup, subscriptionId, vmSize=properties.hardwareProfile.vmSize"
                   },
                   "options": {
                     "type": "object",
@@ -58,22 +58,16 @@
                         "type": "string",
                         "enum": [
                           "objectArray"
-                        ],
-                        "default": "objectArray"
+                        ]
                       },
                       "$top": {
                         "type": "integer",
-                        "default": 100
+                        "maximum": 1000,
+                        "description": "Max rows to return (up to 1000)"
                       },
-                      "authorizationScopeFilter": {
+                      "$skipToken": {
                         "type": "string",
-                        "enum": [
-                          "AtScopeAndBelow",
-                          "AtScopeAndAbove",
-                          "AtScopeExact",
-                          "AtScopeAboveAndBelow"
-                        ],
-                        "default": "AtScopeAndBelow"
+                        "description": "Paging token returned by a previous call"
                       }
                     }
                   },
@@ -100,7 +94,7 @@
       "get": {
         "operationId": "armGet",
         "summary": "GET any Azure Resource Manager path (read-only)",
-        "description": "Read any ARM resource or collection with GET. 'path' is the ARM path WITHOUT the leading slash and WITHOUT the query string. Examples: subscriptions ; subscriptions/{subId} ; subscriptions/{subId}/providers/Microsoft.Advisor/recommendations ; {resourceId without leading slash}/providers/Microsoft.Insights/metrics (with metricnames, timespan, interval, aggregation) ; subscriptions/{subId}/providers/Microsoft.Insights/eventtypes/management/values (activity log, with $filter) ; providers/Microsoft.Management/managementGroups/{mgId}/descendants ; subscriptions/{subId}/providers/Microsoft.Authorization/policyAssignments ; subscriptions/{subId}/providers/Microsoft.Authorization/roleAssignments. For listing many resources prefer queryResourceGraph.",
+        "description": "Read an ARM resource or collection with GET, for information not available in Resource Graph: metrics, activity log, management group hierarchy, Advisor recommendations, role assignments, policy definitions and similar. 'path' is the ARM path WITHOUT the leading slash and WITHOUT the query string. Examples: subscriptions ; subscriptions/{subId} ; subscriptions/{subId}/providers/Microsoft.Advisor/recommendations ; {resourceId without leading slash}/providers/Microsoft.Insights/metrics (with metricnames, timespan, interval, aggregation) ; subscriptions/{subId}/providers/Microsoft.Insights/eventtypes/management/values (activity log, with $filter on eventTimestamp) ; providers/Microsoft.Management/managementGroups/{mgId}/descendants ; subscriptions/{subId}/providers/Microsoft.Authorization/roleAssignments. If the response has 'nextLink', more items exist: call again with its $skiptoken value.",
         "parameters": [
           {
             "name": "path",
@@ -119,7 +113,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "API version for the resource type, e.g. 2022-12-01 for subscriptions, 2025-01-01 for Advisor, 2023-10-01 for metrics, 2023-04-01 for policy and management groups, 2022-04-01 for role assignments"
+            "description": "API version: 2022-12-01 for subscriptions, 2025-01-01 for Advisor, 2023-10-01 for metrics, 2015-04-01 for activity log, 2023-04-01 for policy and management groups, 2022-04-01 for role assignments"
           },
           {
             "name": "$filter",
@@ -171,6 +165,23 @@
               "type": "string"
             },
             "description": "e.g. Average,Maximum"
+          },
+          {
+            "name": "$skiptoken",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Paging token taken from a previous response's nextLink"
+          },
+          {
+            "name": "$expand",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -315,7 +326,67 @@
                             },
                             "name": {
                               "type": "string",
-                              "description": "e.g. ResourceGroupName, ServiceName, ResourceId, MeterCategory, SubscriptionName"
+                              "description": "Dimension name (e.g. SubscriptionName, ResourceGroupName, ServiceName, MeterCategory, ResourceId, ResourceLocation) or tag key"
+                            }
+                          }
+                        },
+                        "maxItems": 2,
+                        "description": "Up to 2 groupings"
+                      },
+                      "filter": {
+                        "type": "object",
+                        "description": "Optional. Narrow the cost data, e.g. to specific services, resource groups or tag values",
+                        "properties": {
+                          "dimensions": {
+                            "type": "object",
+                            "required": [
+                              "name",
+                              "operator",
+                              "values"
+                            ],
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "description": "Dimension name or tag key"
+                              },
+                              "operator": {
+                                "type": "string",
+                                "enum": [
+                                  "In"
+                                ]
+                              },
+                              "values": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          },
+                          "tags": {
+                            "type": "object",
+                            "required": [
+                              "name",
+                              "operator",
+                              "values"
+                            ],
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "description": "Dimension name or tag key"
+                              },
+                              "operator": {
+                                "type": "string",
+                                "enum": [
+                                  "In"
+                                ]
+                              },
+                              "values": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
                             }
                           }
                         }
@@ -331,7 +402,8 @@
           "200": {
             "description": "Cost rows"
           }
-        }
+        },
+        "description": "Aggregate cost. Choose timeframe, cost type and grouping to match the question. Cost Management is heavily throttled: call this at most once per answer."
       }
     },
     "/{scope}/providers/Microsoft.PolicyInsights/policyStates/latest/summarize": {
@@ -369,6 +441,15 @@
               "type": "integer",
               "default": 10
             }
+          },
+          {
+            "name": "$filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "OData filter, e.g. policyAssignmentId eq '...'"
           }
         ],
         "responses": {

@@ -7,8 +7,8 @@ Microsoft Foundry のプロンプトエージェント `azure-arm-reader` が、
 | 項目 | 内容 |
 | --- | --- |
 | 目的 | Azure 環境の状況を自然言語で問い合わせ、要約・推奨アクションを得る |
-| 利用者 | Foundry プレイグラウンド、REST API、Logic Apps、Copilot Studio |
-| 読み取り範囲 | テナントルート管理グループ配下のすべてのサブスクリプション |
+| 呼び出し元 | Foundry プレイグラウンド、REST API、Logic Apps、Copilot Studio |
+| 読み取り範囲 | 管理グループ配下のすべてのサブスクリプション（既定はテナントルート管理グループ＝テナント全体） |
 | 権限 | Reader のみ（読み取り専用） |
 | 固定費 | なし（モデルのトークン料金のみ） |
 
@@ -31,7 +31,7 @@ flowchart TD
 | リソースグループ | `rg-arm-reader` | Microsoft.Resources/resourceGroups |
 | Foundry リソース | `armreader-<一意の値>` | Microsoft.CognitiveServices/accounts（kind: AIServices、SKU: S0） |
 | プロジェクト | `arm-reader` | Microsoft.CognitiveServices/accounts/projects（システム割り当てマネージド ID） |
-| モデルデプロイ | `gpt-6.1-terra` | Global Standard、容量 500（50 万トークン/分） |
+| モデルデプロイ | `gpt-6.1-terra` | Global Standard、容量は既定 500（50 万トークン/分）。サブスクリプションの空き枠以下にする |
 | 接続 | `azure-arm-readonly` | カテゴリ OpenAPI、認証 ProjectManagedIdentity、対象・Audience は `https://management.azure.com` |
 | エージェント | `azure-arm-reader` | プロンプトエージェント |
 
@@ -39,7 +39,7 @@ flowchart TD
 
 | 付与先 | ロール | スコープ | 用途 |
 | --- | --- | --- | --- |
-| プロジェクトのマネージド ID | Reader | テナントルート管理グループ | テナント全体の読み取り |
+| プロジェクトのマネージド ID | Reader | 読み取り範囲の管理グループ（既定はテナントルート） | 読み取り範囲全体の読み取り |
 | プロジェクトのマネージド ID | Foundry User | Foundry リソース | Microsoft 推奨構成 |
 | 構築者 | Foundry User | Foundry リソース | エージェントの作成・実行 |
 | 呼び出し元（Logic Apps など） | Foundry User | Foundry リソース | エージェントの実行 |
@@ -58,9 +58,9 @@ OpenAPI 定義：[azure-arm-openapi.json](azure-arm-openapi.json)（OpenAPI 3.0.
 
 | 操作 | メソッドとパス | api-version | 用途 |
 | --- | --- | --- | --- |
-| queryResourceGraph | POST `/providers/Microsoft.ResourceGraph/resources` | 2024-04-01 | KQL によるテナント横断検索（リソース、サブスクリプション、管理グループ、ポリシー、Advisor） |
-| armGet | GET `/{path}` | 呼び出し時に指定 | 任意の ARM リソースの読み取り（リソース詳細、メトリック、アクティビティログ、ロール割り当て、管理グループ階層など） |
-| queryCost | POST `/{scope}/providers/Microsoft.CostManagement/query` | 2023-11-01 | コスト集計（実績・償却、期間、グループ化） |
+| queryResourceGraph | POST `/providers/Microsoft.ResourceGraph/resources` | 2024-04-01 | KQL によるテナント横断検索（リソースの一覧・件数・設定、サブスクリプション、管理グループ、ポリシー、Advisor など）。1 回最大 1000 行、`$skipToken` で続きを取得 |
+| armGet | GET `/{path}` | 呼び出し時に指定 | Resource Graph にない情報の読み取り（メトリック、アクティビティログ、管理グループ階層、Advisor、ロール割り当てなど）。`$filter`、`$top`、`$skiptoken`、`$expand` とメトリック用のパラメーターを指定できる |
+| queryCost | POST `/{scope}/providers/Microsoft.CostManagement/query` | 2023-11-01 | コスト集計。実績・償却、期間（今月、先月、任意期間など）、粒度（合計・日別・月別）、グループ化（最大 2 つ）、フィルター（ディメンション・タグ）を指定できる |
 | summarizePolicyStates | POST `/{scope}/providers/Microsoft.PolicyInsights/policyStates/latest/summarize` | 2019-10-01 | ポリシー準拠状況のサマリー |
 
 `path` と `scope` は先頭のスラッシュなしで渡す（URL エンコードしない設定）。
@@ -75,14 +75,17 @@ ARM の `/batch` は使わない。Foundry の OpenAPI ツールでは `tool_use
 | モデル | gpt-6.1-terra（2026-10-26） |
 | 指示文 | [agent-instructions.md](agent-instructions.md)。`{{MANAGEMENT_GROUP_ID}}` は構築時に管理グループ ID（既定はテナント ID）に置換する |
 | ツール | OpenAPI ツール `azure_arm`（上記 4 操作） |
-| 回答 | 日本語。質問に直接答え、根拠となる数値やリソース名を示す。役に立つ場合は推奨アクションを添える |
+| 回答 | 質問と同じ言語。質問に直接答え、根拠となる数値やリソース名を示す。役に立つ場合は推奨アクションを添える |
 
-指示文の主なルールは次のとおり。
+指示文の主なルールは次のとおり。特定の質問に特化させず、質問の内容に合わせてツールと集計方法を選ばせる。
 
-- 一覧や集計はまず queryResourceGraph を使い、KQL には必ず `project` と `limit`（100 件以下）を付ける。
-- コスト集計は 1 回の回答につき 1 回だけ（回数制限対策）。scope はサブスクリプションの指定がなければ管理グループ、指定があればそのサブスクリプション。期間やグループ化は質問に合わせて選ぶ。
-- 主要な API の api-version を固定で指定する。
 - 読み取り以外の操作は行わない。
+- サブスクリプションの指定がない質問は、読み取り範囲全体を対象にする。
+- 多くの質問はまず queryResourceGraph で調べる。必要な列だけに絞り、件数や集計は summarize を使う。リソースの詳細も Resource Graph から取る。
+- armGet は Resource Graph にない情報だけに使い、主要な API の api-version は固定で指定する（推測による失敗を防ぐため）。
+- コスト集計は 1 回の回答につき 1 回だけ（回数制限対策）。期間・グループ化・フィルターは質問に合わせて選ぶ。
+- 取得したデータに基づいて答え、推測で補わない。取得できなかった情報や途中までの結果はその旨を明記する。
+- 質問と同じ言語で、質問に直接答える。
 
 ## 6. モデル
 
@@ -101,7 +104,7 @@ ARM の `/batch` は使わない。Foundry の OpenAPI ツールでは `tool_use
 | 方法 | 内容 |
 | --- | --- |
 | プレイグラウンド | Foundry ポータルでエージェントを開いて質問する |
-| REST | `POST {プロジェクトのエンドポイント}/openai/v1/responses`。トークンの対象は `https://ai.azure.com`。本文に `input` と `agent_reference`（`{"type":"agent_reference","name":"azure-arm-reader"}`）を指定する |
+| REST | `POST {プロジェクトのエンドポイント}/openai/v1/responses`。トークンの対象は `https://ai.azure.com`。本文に `input` と `agent_reference`（`{"type":"agent_reference","name":"azure-arm-reader"}`）を指定する（未検証） |
 | Logic Apps | コネクタ「Azure AI Foundry Agent Service」（プレビュー）の Invoke Prompt Agent。認証は Logic Apps のマネージド ID（Foundry User が必要） |
 | Copilot Studio | このエージェントを接続先として追加する（Copilot クレジットを消費） |
 
@@ -128,7 +131,7 @@ ARM の `/batch` は使わない。Foundry の OpenAPI ツールでは `tool_use
 | モデルの 429 | 容量（トークン/分）不足 | 容量を上げる |
 | 権限エラー（初回） | ロールの反映待ち（最大 10 分程度） | 待ってから再実行 |
 | `715-123420` | 新しいサブスクリプションなどで、Microsoft 側が Foundry やモデルの作成を制限 | Microsoft サポートに問い合わせる |
-| Resource Graph の結果が大きい | トークン料金が増える | 指示文の `project` と `limit` のルールを外さない |
+| Resource Graph の結果が大きい | トークン料金が増える。1 回の取得は最大 1000 行 | 必要な列だけに絞り、件数は summarize で取る（指示文のルール） |
 
 ## 10. 費用
 
@@ -145,7 +148,7 @@ ARM の `/batch` は使わない。Foundry の OpenAPI ツールでは `tool_use
 | 構築 | [README.md](README.md) の構築手順 1〜4 |
 | 指示文・ツール定義の変更 | ファイルを更新し、README の手順 4 を再実行（エージェントの新しいバージョンが作られる） |
 | モデルの変更 | 新しいモデルをデプロイし、手順 4 の `MODEL` を変えて再実行 |
-| 読み取り範囲の変更 | Reader のスコープを変更し、`MG_ID` を変えて手順 4 を再実行 |
+| 読み取り範囲の変更 | 古い Reader の割り当てを削除して新しい管理グループに付け直し、`MG_ID` を変えて手順 4 を再実行 |
 | 削除 | README の削除手順（Reader の割り当て、リソースグループ、論理削除された Foundry リソース） |
 
 ## 12. 検証結果（2026 年 12 月 16 日）
@@ -157,6 +160,12 @@ EA 契約のテナント（japaneast、gpt-6.1-terra）で次を確認した。
 | queryResourceGraph（VM 一覧、サブスクリプション一覧） | 成功 |
 | armGet（サブスクリプション一覧） | 成功 |
 | queryCost（サブスクリプション単位、リソースグループ別） | 成功 |
-| queryCost（管理グループ単位、サブスクリプション別） | 成功（直後の連続実行は 429） |
+| queryCost 相当の API（管理グループ単位、サブスクリプション別） | 構築者の権限で直接呼んで成功。直後の連続実行は 429。エージェント経由では、連続して質問した際に 429 による失敗を確認 |
 | summarizePolicyStates | 成功 |
 | ARM の `/batch` 経由の呼び出し | 失敗（`tool_user_error`）のため不採用 |
+
+次は 2026 年 12 月 16 日時点で未検証。
+
+- README の CLI のみの構築手順（以前はスクリプトで構築して検証した）
+- queryCost の filter、armGet の `$skiptoken`・`$expand`、queryResourceGraph の `$skipToken`（ツール定義に追加したパラメーター）
+- REST での呼び出し（`agent_reference`）

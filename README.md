@@ -23,7 +23,7 @@ LOC="japaneast"
 ACCOUNT="armreader-$(date +%s)"      # Foundry リソース名（全世界で一意）
 PROJECT="arm-reader"
 AGENT="azure-arm-reader"
-MODEL="gpt-6.1-terra"
+MODEL="gpt-6.1-terra"                 # 他のモデルは SPEC.md の 6 章を参照
 MODEL_VERSION="2026-10-26"
 CAPACITY=500                          # 1 = 1,000 トークン/分
 
