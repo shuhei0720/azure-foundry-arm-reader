@@ -3,7 +3,7 @@
   "info": {
     "title": "Azure ARM Read Tools",
     "version": "2.0.0",
-    "description": "Tenant-wide read access to Azure Resource Manager REST APIs and Azure Resource Graph. Actual permissions are limited by the identity's Azure RBAC role (Reader at the tenant root management group)."
+    "description": "Tenant-wide READ-ONLY access to Azure Resource Manager REST APIs and Azure Resource Graph. Only GET and read-only POST queries are allowed. The identity has only the Reader role, so any write is denied by Azure."
   },
   "servers": [
     {
@@ -100,7 +100,7 @@
       "post": {
         "operationId": "callArmApi",
         "summary": "Call any Azure Resource Manager REST API",
-        "description": "Send one or more ARM REST requests across the tenant. 'url' is a path relative to https://management.azure.com and MUST include ?api-version=. To work tenant-wide, first list subscriptions with GET /subscriptions?api-version=2022-12-01 (or management groups with GET /providers/Microsoft.Management/managementGroups?api-version=2023-04-01), then call per-subscription APIs for each one (up to 20 requests per call). Examples: GET /subscriptions/{subId}/providers/Microsoft.Advisor/recommendations?api-version=2025-01-01 ; GET {resourceId}/providers/Microsoft.Insights/metrics?api-version=2023-10-01&metricnames=Percentage%20CPU&timespan=P7D ; POST /subscriptions/{subId}/providers/Microsoft.CostManagement/query?api-version=2023-11-01 with a JSON body. Check each item's httpStatusCode in the response. More examples: GET /providers/Microsoft.Management/managementGroups/{mgId}/descendants?api-version=2023-04-01 ; GET /providers/Microsoft.Management/managementGroups/{mgId}/providers/Microsoft.Authorization/policyAssignments?api-version=2023-04-01 ; GET /subscriptions/{subId}/providers/Microsoft.Authorization/policyAssignments?api-version=2023-04-01 ; GET /providers/Microsoft.Authorization/policyDefinitions/{id}?api-version=2023-04-01 ; POST /subscriptions/{subId}/providers/Microsoft.PolicyInsights/policyStates/latest/summarize?api-version=2019-10-01 ; GET /subscriptions/{subId}/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01",
+        "description": "Send one or more READ-ONLY ARM REST requests (GET, or POST to query endpoints only) across the tenant. 'url' is a path relative to https://management.azure.com and MUST include ?api-version=. To work tenant-wide, first list subscriptions with GET /subscriptions?api-version=2022-12-01 (or management groups with GET /providers/Microsoft.Management/managementGroups?api-version=2023-04-01), then call per-subscription APIs for each one (up to 20 requests per call). Examples: GET /subscriptions/{subId}/providers/Microsoft.Advisor/recommendations?api-version=2025-01-01 ; GET {resourceId}/providers/Microsoft.Insights/metrics?api-version=2023-10-01&metricnames=Percentage%20CPU&timespan=P7D ; POST /subscriptions/{subId}/providers/Microsoft.CostManagement/query?api-version=2023-11-01 with a JSON body. Check each item's httpStatusCode in the response. More examples: GET /providers/Microsoft.Management/managementGroups/{mgId}/descendants?api-version=2023-04-01 ; GET /providers/Microsoft.Management/managementGroups/{mgId}/providers/Microsoft.Authorization/policyAssignments?api-version=2023-04-01 ; GET /subscriptions/{subId}/providers/Microsoft.Authorization/policyAssignments?api-version=2023-04-01 ; GET /providers/Microsoft.Authorization/policyDefinitions/{id}?api-version=2023-04-01 ; POST /subscriptions/{subId}/providers/Microsoft.PolicyInsights/policyStates/latest/summarize?api-version=2019-10-01 ; GET /subscriptions/{subId}/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01",
         "parameters": [
           {
             "name": "api-version",
@@ -139,11 +139,9 @@
                           "type": "string",
                           "enum": [
                             "GET",
-                            "POST",
-                            "PUT",
-                            "PATCH",
-                            "DELETE"
-                          ]
+                            "POST"
+                          ],
+                          "description": "GET for reads. POST only for read-only query endpoints (Microsoft.CostManagement/query, Microsoft.PolicyInsights/policyStates/.../summarize or queryResults). Never use POST for actions such as start, stop, restart, listKeys or regenerate."
                         },
                         "url": {
                           "type": "string",
@@ -152,7 +150,7 @@
                         "content": {
                           "type": "object",
                           "additionalProperties": true,
-                          "description": "JSON body for POST/PUT/PATCH"
+                          "description": "JSON body for read-only POST queries"
                         }
                       }
                     }

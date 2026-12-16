@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Foundry エージェントで Azure テナントを読み取る仕組みを、引数だけで一括構築する。
+# テナントに付ける権限は Reader（*/read のみ）だけ。書き込み系のロールは一切付けない。
 #
 # 使い方:
 #   ./scripts/setup.sh -s <サブスクリプション名または ID> -g <リソースグループ名> [オプション]
@@ -34,7 +35,6 @@ usage() {
       --sku SKU                GlobalStandard（既定）または DataZoneStandard
   -a, --agent-name NAME        エージェント名（既定: azure-arm-reader）
       --management-group ID    Reader を付ける管理グループ（既定: テナントルート管理グループ）
-      --no-cost-reader         Cost Management Reader を付けない
       --skip-tenant-roles      管理グループへのロール付与を行わない（権限がない場合）
   -h, --help                   このヘルプを表示
 EOF
@@ -56,7 +56,6 @@ CAPACITY=500
 SKU="GlobalStandard"
 AGENT_NAME="azure-arm-reader"
 MANAGEMENT_GROUP=""
-COST_READER=true
 TENANT_ROLES=true
 
 while [[ $# -gt 0 ]]; do
@@ -72,7 +71,6 @@ while [[ $# -gt 0 ]]; do
     --sku)                 SKU="$2"; shift 2 ;;
     -a|--agent-name)       AGENT_NAME="$2"; shift 2 ;;
     --management-group)    MANAGEMENT_GROUP="$2"; shift 2 ;;
-    --no-cost-reader)      COST_READER=false; shift ;;
     --skip-tenant-roles)   TENANT_ROLES=false; shift ;;
     -h|--help)             usage; exit 0 ;;
     *) usage; die "不明な引数: $1" ;;
@@ -224,11 +222,9 @@ if $TENANT_ROLES; then
   log "2/5 プロジェクトのマネージド ID に $READER_SCOPE の Reader を付けています"
   ROLE_FAILED=false
   assign_role "Reader" || ROLE_FAILED=true
-  if $COST_READER; then assign_role "Cost Management Reader" || ROLE_FAILED=true; fi
   if $ROLE_FAILED; then
     warn "管理グループへのロール付与に失敗しました。権限のある管理者に次を実行してもらってください:"
     echo "  az role assignment create --assignee-object-id $PROJECT_PRINCIPAL_ID --assignee-principal-type ServicePrincipal --role Reader --scope $READER_SCOPE"
-    $COST_READER && echo "  az role assignment create --assignee-object-id $PROJECT_PRINCIPAL_ID --assignee-principal-type ServicePrincipal --role \"Cost Management Reader\" --scope $READER_SCOPE"
   fi
 else
   log "2/5 管理グループへのロール付与をスキップしました（--skip-tenant-roles）"

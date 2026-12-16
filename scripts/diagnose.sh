@@ -38,7 +38,8 @@ ROLES="$(az role assignment list --assignee "$PROJECT_PRINCIPAL_ID" --scope "$RE
   --query "[].roleDefinitionName" -o tsv 2>&1)"
 echo "$ROLES" | sed 's/^/  /'
 grep -qx "Reader" <<<"$ROLES" && ok "Reader あり" || ng "Reader がない（setup.sh の 2/5 が失敗している）"
-grep -qx "Cost Management Reader" <<<"$ROLES" && ok "Cost Management Reader あり" || echo "  （Cost Management Reader なし。コストを読まないなら問題なし）"
+OTHER="$(grep -vx "Reader" <<<"$ROLES" | grep -v "^$" || true)"
+[[ -z "$OTHER" ]] && ok "Reader 以外のロールなし（読み取り専用）" || ng "Reader 以外のロールが付いている: $(paste -sd, - <<<"$OTHER")。読み取り専用にするため外してください"
 
 section "3. Foundry リソースのロール（Foundry User）"
 for who in "$PROJECT_PRINCIPAL_ID" "$(az ad signed-in-user show --query id -o tsv 2>/dev/null)"; do

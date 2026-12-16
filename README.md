@@ -103,14 +103,13 @@ flowchart TD
 | `--sku` | | `GlobalStandard` | `DataZoneStandard` も指定可 |
 | `-a`, `--agent-name` | | `azure-arm-reader` | エージェント名 |
 | `--management-group` | | テナントルート | Reader を付ける管理グループの ID |
-| `--no-cost-reader` | | | Cost Management Reader を付けない |
 | `--skip-tenant-roles` | | | 管理グループへのロール付与を行わない |
 
 ### スクリプトが行うこと
 
 1. リソースグループ、Foundry リソース、プロジェクト、モデルデプロイを作る（[`infra/main.bicep`](infra/main.bicep)）。Foundry リソースはキー認証を無効にし、Entra ID だけで使う。
 2. 実行者とプロジェクトのマネージド ID に、Foundry リソースの **Foundry User**（旧名 Azure AI User）を付ける。
-3. プロジェクトのマネージド ID に、管理グループの **Reader** と **Cost Management Reader** を付ける。
+3. プロジェクトのマネージド ID に、管理グループの **Reader** だけを付ける。Reader は `*/read` の権限しか持たないため、書き込みは Azure 側ですべて拒否される。コストの閲覧も Reader で足りる。
 4. ARM 用の OpenAPI 接続（マネージド ID 認証、Audience は `https://management.azure.com`）を作る。
 5. [`azure-arm-openapi.json`](azure-arm-openapi.json) と [`agent-instructions.md`](agent-instructions.md) を使ってエージェントを作る。
 6. 設定を `arm-reader.env` に書き出す（Git には含めない）。
@@ -150,7 +149,7 @@ Foundry プロジェクトのマネージド ID に、テナントルート管�
 1. Azure ポータルで Foundry プロジェクトのリソースを開き、「ID」でシステム割り当てマネージド ID がオンになっていることを確認する。
 2. 「管理グループ」→「テナント ルート グループ」→「アクセス制御 (IAM)」を開く。
 3. 「ロールの割り当ての追加」で **Reader（閲覧者）** を選び、メンバーにプロジェクトのマネージド ID を指定する。
-4. コストを読む場合は、同じ場所で **Cost Management Reader** も追加する。
+4. Reader 以外のロールは付けない（読み取り専用を保証するため）。
 
 CLI で行う場合:
 
@@ -230,13 +229,13 @@ Copilot Studio のエージェントに、この Foundry エージェントを�
 | 管理グループ・サブスクリプション | 読める | 階層も取得できる |
 | Azure Policy | 読める | 割り当て、定義、準拠状況、除外 |
 | Advisor | 読める | advisorresources テーブル |
-| コスト | 読める | Cost Management Reader が必要な場合あり |
+| コスト | 読める | Reader で閲覧できる |
 | メトリック・アクティビティログ | 読める | ARM API 経由 |
 | ロール割り当て | 読める | 誰にどのロールが付いているか |
 | Entra ID のユーザー・グループ | 読めない | Microsoft Graph 用の別ツールが必要 |
 | データ（Key Vault のシークレット、Storage の中身など） | 読めない | Reader は管理情報のみ |
 
-- 読み取り専用を保証しているのは Reader 権限です。ツール定義自体は書き込みも送れる形なので、マネージド ID に Contributor など強い権限を付けないでください。
+- 読み取り専用は3重に守っています。(1) マネージド ID に付けるロールは Reader だけ（書き込みは Azure が拒否）、(2) ツール定義で送れる HTTP メソッドを GET と POST（読み取り用クエリのみ）に限定、(3) 指示文で読み取り以外を禁止。マネージド ID に Reader 以外のロールを絶対に付けないでください。`./scripts/diagnose.sh` で Reader 以外が付いていないか確認できます。
 - Resource Graph の結果が大きいとトークン料金が増えます。指示文の「project と limit を必ず使う」は外さないでください。
 - サブスクリプションが多いテナントでは、コストやメトリックをサブスクリプションごとに呼ぶ回数が増え、時間と費用がかさみます。
 - 管理グループ単位でコストをまとめて取れるかは契約形態（EA、MCA など）によります。
