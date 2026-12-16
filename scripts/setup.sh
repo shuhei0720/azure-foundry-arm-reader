@@ -279,7 +279,8 @@ log "5/5 エージェントを作成しています"
   --agent-name "$AGENT_NAME" \
   --connection-id "$CONNECTION_ID" \
   --spec "$REPO_DIR/azure-arm-openapi.json" \
-  --instructions "$REPO_DIR/agent-instructions.md"
+  --instructions "$REPO_DIR/agent-instructions.md" \
+  --management-group-id "$MG_ID"
 
 cat > "$REPO_DIR/arm-reader.env" <<EOF
 # setup.sh が書き出した設定（ask.py と cleanup.sh が読む）

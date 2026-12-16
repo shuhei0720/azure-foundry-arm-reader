@@ -106,7 +106,7 @@ flowchart TD
 2. 実行者とプロジェクトのマネージド ID に、Foundry リソースの Foundry User を付ける。
 3. プロジェクトのマネージド ID に、管理グループの Reader を付ける。
 4. ARM 用の OpenAPI 接続（マネージド ID 認証、Audience は `https://management.azure.com`）を作る。
-5. OpenAPI 定義と指示文からエージェントを作る。
+5. OpenAPI 定義と指示文からエージェントを作る。指示文の `{{MANAGEMENT_GROUP_ID}}` には、Reader を付けた管理グループの ID が入る（テナント全体のコストを1回で集計するため）。
 6. 設定を `arm-reader.env` に書き出す（Git には含めない）。
 
 同じ引数で再実行すると、リソースは更新され、エージェントは新しいバージョンになります。指示文や OpenAPI 定義を変えたら、再実行するだけで反映できます。
@@ -143,4 +143,5 @@ flowchart TD
 | `too_many_requests`（429） | 容量不足。`-c` を大きくして setup.sh を再実行 |
 | 最初の質問で権限エラー | ロールの反映待ち（最大10分ほど）。少し待って再実行 |
 | Foundry やモデルの作成で `715-123420` | Microsoft 側の制限（新しいサブスクリプションで起きやすい）。サポートに問い合わせる |
+| テナント全体のコストが取れない | 管理グループ単位のコスト集計は EA 契約が前提。EA でも、EA ポータルの「AO view charges（アカウント所有者による料金の表示）」が無効だと取れない |
 | Resource Graph の結果が大きく料金がかさむ | 指示文の「project と limit を必ず使う」を外さない |

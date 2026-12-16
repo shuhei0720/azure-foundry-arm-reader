@@ -32,11 +32,14 @@ def main() -> int:
     parser.add_argument("--connection-id", required=True, help="OpenAPI 接続のリソース ID")
     parser.add_argument("--spec", required=True, type=Path, help="OpenAPI 定義ファイル")
     parser.add_argument("--instructions", required=True, type=Path, help="指示文ファイル")
+    parser.add_argument("--management-group-id", required=True, help="指示文に埋め込む管理グループ ID")
     parser.add_argument("--retries", type=int, default=10, help="権限の反映待ちで再試行する回数")
     args = parser.parse_args()
 
     spec = json.loads(args.spec.read_text(encoding="utf-8"))
-    instructions = args.instructions.read_text(encoding="utf-8")
+    instructions = args.instructions.read_text(encoding="utf-8").replace(
+        "{{MANAGEMENT_GROUP_ID}}", args.management_group_id
+    )
 
     tool = OpenApiTool(
         openapi=OpenApiFunctionDefinition(
