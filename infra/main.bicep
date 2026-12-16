@@ -27,7 +27,7 @@ param deploymentSku string = 'GlobalStandard'
 
 @description('容量（1 = 1,000 TPM）')
 @minValue(1)
-param capacity int = 50
+param capacity int = 500
 
 @description('Foundry User ロールの定義 ID（setup.sh が名前から引いて渡す）')
 param foundryUserRoleId string

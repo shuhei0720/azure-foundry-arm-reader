@@ -30,7 +30,7 @@ usage() {
   -m, --model NAME             モデル（既定: gpt-6.1-terra）
                                gpt-6.1-terra / gpt-6.2-sol / gpt-6-luna は版を自動で選ぶ
       --model-version VER      上記以外のモデルを使うときに版を指定
-  -c, --capacity N             容量（1 = 1,000 TPM、既定: 50）
+  -c, --capacity N             容量（1 = 1,000 TPM、既定: 500）
       --sku SKU                GlobalStandard（既定）または DataZoneStandard
   -a, --agent-name NAME        エージェント名（既定: azure-arm-reader）
       --management-group ID    Reader を付ける管理グループ（既定: テナントルート管理グループ）
@@ -52,7 +52,7 @@ ACCOUNT_NAME=""
 PROJECT_NAME="arm-reader"
 MODEL="gpt-6.1-terra"
 MODEL_VERSION=""
-CAPACITY=50
+CAPACITY=500
 SKU="GlobalStandard"
 AGENT_NAME="azure-arm-reader"
 MANAGEMENT_GROUP=""
@@ -136,6 +136,20 @@ cat <<EOF
   エージェント     : $AGENT_NAME
   Reader の範囲    : $READER_SCOPE $( $TENANT_ROLES || echo '（付与しない）')
 EOF
+
+# ---- モデルの枠を確認 ----
+QUOTA="$(az cognitiveservices usage list -l "$LOCATION" \
+  --query "[?name.value=='OpenAI.$SKU.$MODEL'] | [0].[currentValue, limit]" -o tsv 2>/dev/null || true)"
+if [[ -n "$QUOTA" ]]; then
+  read -r QUOTA_USED QUOTA_LIMIT <<<"$QUOTA"
+  QUOTA_FREE="$(python3 -c "print(int(float('$QUOTA_LIMIT') - float('$QUOTA_USED')))")"
+  echo "モデルの枠: 使用中 ${QUOTA_USED%.*} / 上限 ${QUOTA_LIMIT%.*}（空き $QUOTA_FREE、1 = 1,000 TPM）"
+  if (( QUOTA_FREE < CAPACITY )); then
+    warn "容量 $CAPACITY に対して空き枠が $QUOTA_FREE しかありません。同じデプロイを更新する場合は問題ありませんが、新規作成では失敗します。-c で容量を下げるか、枠の引き上げを申請してください"
+  fi
+else
+  warn "$MODEL（$SKU）の枠を確認できませんでした。このリージョンで提供されていない可能性があります"
+fi
 
 # ロール定義 ID を名前から引く（Foundry User は旧名 Azure AI User）
 role_id() {

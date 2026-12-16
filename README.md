@@ -98,7 +98,7 @@ flowchart TD
 | `-p`, `--project-name` | | `arm-reader` | プロジェクト名 |
 | `-m`, `--model` | | `gpt-6.1-terra` | モデル（上の表を参照） |
 | `--model-version` | | 自動 | 表にないモデルを使うときの版 |
-| `-c`, `--capacity` | | `50` | 容量（1 = 1,000 トークン/分） |
+| `-c`, `--capacity` | | `500` | 容量（1 = 1,000 トークン/分）。エージェントは1回の質問で何度もモデルを呼ぶため、50 程度だとすぐ 429 エラーになる。従量課金なので大きくしても使わなければ料金は変わらない |
 | `--sku` | | `GlobalStandard` | `DataZoneStandard` も指定可 |
 | `-a`, `--agent-name` | | `azure-arm-reader` | エージェント名 |
 | `--management-group` | | テナントルート | Reader を付ける管理グループの ID |
@@ -127,6 +127,8 @@ flowchart TD
 ```
 
 ロールの反映には最大10分ほどかかります。最初の質問で権限エラーが出たら、少し待ってから再実行してください。
+
+`too_many_requests`（429）が出たら容量不足です。`-c` を大きくして setup.sh を再実行してください。スクリプトは実行前にモデルの枠（`az cognitiveservices usage list`）を確認して表示します。
 
 ## 手動で構築する場合
 
