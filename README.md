@@ -25,7 +25,7 @@ PROJECT="arm-reader"
 AGENT="azure-arm-reader"
 MODEL="gpt-6.1-terra"                 # 他のモデルは SPEC.md の 6 章を参照
 MODEL_VERSION="2026-10-26"
-CAPACITY=500                          # 1 = 1,000 トークン/分
+CAPACITY=2000                         # 1 = 1,000 トークン/分（従量課金なので大きくしても料金は変わらない）
 
 az account set -s "$SUB"
 MG_ID=$(az account show --query tenantId -o tsv)   # 読み取り範囲（テナントルート管理グループ）

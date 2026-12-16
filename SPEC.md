@@ -32,7 +32,7 @@ flowchart TD
 | リソースグループ | `rg-arm-reader` | Microsoft.Resources/resourceGroups |
 | Foundry リソース | `armreader-<一意の値>` | Microsoft.CognitiveServices/accounts（kind: AIServices、SKU: S0） |
 | プロジェクト | `arm-reader` | Microsoft.CognitiveServices/accounts/projects（システム割り当てマネージド ID） |
-| モデルデプロイ | `gpt-6.1-terra` | Global Standard、容量は既定 500（50 万トークン/分）。サブスクリプションの空き枠以下にする |
+| モデルデプロイ | `gpt-6.1-terra` | Global Standard、容量は既定 2000（200 万トークン/分）。サブスクリプションの空き枠以下にする |
 | 接続 | `azure-arm-readonly` | カテゴリ OpenAPI、認証 ProjectManagedIdentity、対象・Audience は `https://management.azure.com` |
 | エージェント | `azure-arm-reader` | プロンプトエージェント |
 | MCP ツール | `microsoft_learn` | Microsoft Learn MCP Server（`https://learn.microsoft.com/api/mcp`、認証なし。接続リソースは作らない） |
@@ -111,7 +111,8 @@ ARM の `/batch` は使わない。Foundry の OpenAPI ツールでは `tool_use
 
 - 目安は入力 3 万・出力 1 千トークン、1 ドル 150 円の概算。価格は Global Standard の公開価格（2026 年 12 月上旬時点）。
 - GPT-6 系は Global Standard と Data Zone（米国・EU）のみ。Global Standard では処理が日本以外のリージョンで行われる可能性がある。
-- エージェントは 1 回の質問で複数回モデルを呼ぶため、容量が小さい（50 程度）と 429 エラーになる。容量は 250 以上を推奨。
+- エージェントは 1 回の質問で複数回モデルを呼び、同じ会話では過去のやり取りも毎回送るため、トークン/分の消費が大きい。容量 500 でも、同じ会話で質問を重ねると 429 エラーになった。容量は空き枠の範囲で大きく取る（既定 2000）。Global Standard は従量課金のため、容量を大きくしても料金は変わらない。
+- 話題が変わったら新しい会話で質問すると、送るトークンが減り 429 になりにくい。
 
 ## 7. 呼び出し方法
 
