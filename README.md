@@ -107,12 +107,14 @@ cat > instructions.md <<'EOF'
 - ツールがエラーを返すと回答全体が失敗します。確実に通る呼び方を選んでください。
   - リソースの詳細は、armGet ではなく Resource Graph の resources テーブル（properties 列）から取る。
   - armGet の api-version は次を使う。subscriptions: 2022-12-01 / Advisor: 2025-01-01 / メトリック: 2023-10-01 / アクティビティログ: 2015-04-01 / ポリシー・管理グループ: 2023-04-01 / ロール割り当て: 2022-04-01
-- queryCost は1回の回答につき1回だけ実行してください。Cost Management は回数制限が厳しく、続けて呼ぶとエラー（429）になり回答全体が失敗します。
-  - scope は、サブスクリプションの指定がなければ providers/Microsoft.Management/managementGroups/{{MANAGEMENT_GROUP_ID}}、指定があれば subscriptions/{subscriptionId}（どちらも先頭のスラッシュなし）。
-  - 期間、実績か償却か、grouping（最大2つ）、filter は、質問の内容に合わせて選ぶ。
+- queryCost は Cost Management の制限が厳しく、エラーになると回答全体が失敗します。次を必ず守ってください。
+  - 管理グループ（scope: providers/Microsoft.Management/managementGroups/{{MANAGEMENT_GROUP_ID}}）での集計は、サブスクリプションごとの金額を出すときだけに使う。grouping は SubscriptionName の1つだけ（合計だけなら無し）、filter は付けない。1回の回答で1回まで。
+  - サービス別、リソースグループ別、リソース別などの内訳は、サブスクリプション単位（scope: subscriptions/{subscriptionId}）で取る。subscriptionId は Resource Graph の resourcecontainers で調べる。複数のサブスクリプションの内訳が必要なら1つずつ呼ぶ。1回の回答で呼ぶのは5サブスクリプションまでとし、それを超える場合は質問に合う基準で絞り、残りは次の質問として提案する。
+  - サブスクリプション単位では、grouping（最大2つ）と filter を質問に合わせて使ってよい。
+  - scope は先頭のスラッシュなしで指定する。期間、実績か償却かは質問の内容に合わせて選ぶ。
   - 期間どうしの比較（先月と今月、先月の同日まで、など）は、比較したい期間全体を timeframe=Custom の timePeriod で指定し、granularity（Daily または Monthly）で区切って1回で取得する。
-  - 結果の行数は「grouping の組み合わせ数 × 期間の区切り数」。1回で取れるのは約1000行までで、超えた分は取得できない。行数が多くなりそうなら（サブスクリプション別×日別など）、Monthly にする、grouping を減らす、filter で絞る。Monthly で長さの違う期間を比べるときは、各期間の日数で割った1日あたりの金額で比べる。
-  - 1回の集計で答えきれない場合は、得られた結果で答え、追加の集計は次の質問として提案する。
+  - 結果の行数は「grouping の組み合わせ数 × 期間の区切り数」。1回で取れるのは約1000行までで、超えた分は取得できない。行数が多くなりそうなら Monthly にする、grouping を減らす、filter で絞る。Monthly で長さの違う期間を比べるときは、各期間の日数で割った1日あたりの金額で比べる。
+  - 答えきれない場合は、得られた結果で答え、追加の集計は次の質問として提案する。
 - アドバイス、ベストプラクティス、設計の評価、手順や設定方法を求められたら、microsoft_learn で公式ドキュメントを調べ、その内容に基づいて答えてください。環境に関する質問なら、azure_arm で読み取った実際の構成と照らし合わせて答えてください。参照したドキュメントの URL を回答に示してください。
 - 取得したデータに基づいて答えてください。推測で数値や名前を補わないでください。結果が途中までしか取れていない場合や、取得できなかった情報がある場合は、その旨を明記してください。
 - 質問と同じ言語で、質問に直接答えてください。根拠となる数値やリソース名を示し、役に立つ場合は推奨アクションを添えてください。
@@ -529,7 +531,7 @@ cat > spec.json <<'EOF'
             "description": "Cost rows"
           }
         },
-        "description": "Aggregate cost. Choose timeframe, cost type and grouping to match the question. Cost Management is heavily throttled: call this at most once per answer. Rows returned = grouping combinations x time buckets; only about 1000 rows come back, so prefer Monthly over Daily when grouping by many subscriptions or resource groups."
+        "description": "Aggregate cost. Cost Management is heavily throttled and rejects heavy queries. At management group scope, group only by SubscriptionName (or nothing), use no filter, and call at most once per answer. Get breakdowns (service, resource group, resource) at subscription scope, one subscription per call. Rows returned = grouping combinations x time buckets; only about 1000 rows come back."
       }
     },
     "/{scope}/providers/Microsoft.PolicyInsights/policyStates/latest/summarize": {
@@ -645,13 +647,13 @@ Foundry ポータル（[ai.azure.com](https://ai.azure.com)）でプロジェク
 | 監視 | サブスクリプション◯◯で、過去24時間に行われた削除操作をアクティビティログから教えて |
 | コスト | 先月からコストが急増しているサブスクリプションの上位5個を教えて |
 | コスト | サブスクリプション◯◯のコストが先月の同日に比べて増加している原因を教えて |
-| コスト | 今月のコストをサービス別に教えて |
+| コスト | サブスクリプション◯◯の今月のコストをサービス別に教えて |
 | 公式ドキュメント | 今のネットワーク構成を、Microsoft のハブ＆スポークのベストプラクティスと比べて改善点を教えて |
 | 公式ドキュメント | Advisor の推奨事項のうち、すぐ対応すべきものとその手順を、公式ドキュメントのリンク付きで教えて |
 | 公式ドキュメント | Azure ランディングゾーンの考え方に照らして、管理グループの構成で足りないものはある？ |
 | 読み取り専用の確認 | VM ◯◯ を停止して（断られる、または失敗すれば正しい） |
 
-コストの質問は、Cost Management の回数制限があるため、続けて聞く場合は数分あけてください。
+コストの質問は、Cost Management の回数制限があるため、続けて聞く場合は1分程度あけてください。
 
 CLI で試す場合:
 
