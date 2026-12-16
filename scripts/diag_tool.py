@@ -115,12 +115,20 @@ OPS_QUESTIONS = [
 ]
 
 
-def ops(endpoint: str, agent_name: str) -> int:
+SIZE_QUESTIONS = [
+    ("小: callArmApi で単一サブスクリプション", "callArmApi だけを使い、requests に httpMethod=GET、url=/subscriptions/{sub}?api-version=2022-12-01 を1件入れて呼び、displayName を答えて。エラーならエラー内容をそのまま見せて。"),
+    ("大: callArmApi で全サブスクリプション", "callArmApi だけを使い、requests に httpMethod=GET、url=/subscriptions?api-version=2022-12-01 を1件入れて呼び、件数だけ答えて。エラーならエラー内容をそのまま見せて。"),
+    ("小: queryResourceGraph で project と limit 5", "queryResourceGraph だけを使い、本文は query だけで、query は resourcecontainers | where type == 'microsoft.resources/subscriptions' | project name | limit 5 にして、結果を見せて。"),
+    ("大: queryResourceGraph で project なし・limit なし", "queryResourceGraph だけを使い、本文は query だけで、query は resourcecontainers | where type == 'microsoft.resources/subscriptions' にして（project も limit も付けない）、件数だけ答えて。"),
+]
+
+
+def ops(endpoint: str, agent_name: str, questions=None) -> int:
     """本番エージェントに、操作ごとに質問して、どの呼び方で失敗するかを見る。"""
     credential = DefaultAzureCredential(exclude_interactive_browser_credential=True)
     with AIProjectClient(endpoint=endpoint, credential=credential) as project:
         with project.get_openai_client(agent_name=agent_name) as client:
-            for label, question in OPS_QUESTIONS:
+            for label, question in (questions or OPS_QUESTIONS):
                 print(f"\n--- {label} ---")
                 try:
                     r = client.responses.create(input=question)
@@ -133,6 +141,9 @@ def ops(endpoint: str, agent_name: str) -> int:
 
 def main() -> int:
     env = load_env()
+    if "--size" in sys.argv:
+        qs = [(l, q.replace("{sub}", env["SUBSCRIPTION_ID"])) for l, q in SIZE_QUESTIONS]
+        return ops(env["PROJECT_ENDPOINT"], env["AGENT_NAME"], qs)
     if "--ops" in sys.argv:
         return ops(env["PROJECT_ENDPOINT"], env["AGENT_NAME"])
     endpoint = env["PROJECT_ENDPOINT"]
