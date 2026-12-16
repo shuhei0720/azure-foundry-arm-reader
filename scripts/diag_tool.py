@@ -81,6 +81,54 @@ SPEC_B = {
     },
 }
 
+SPEC_D1 = {
+    "openapi": "3.0.3",
+    "info": {"title": "diag-d1 generic GET path", "version": "1.0.0"},
+    "servers": [{"url": "https://management.azure.com"}],
+    "paths": {
+        "/{path}": {
+            "get": {
+                "operationId": "armGet",
+                "summary": "GET any Azure Resource Manager path",
+                "parameters": [
+                    {"name": "path", "in": "path", "required": True,
+                     "description": "ARM path without leading slash, e.g. subscriptions/<id>",
+                     "schema": {"type": "string"}, "x-ms-skip-url-encoding": True},
+                    {"name": "api-version", "in": "query", "required": True, "schema": {"type": "string"}},
+                ],
+                "responses": {"200": {"description": "OK"}},
+            }
+        }
+    },
+}
+
+SPEC_D2 = {
+    "openapi": "3.0.3",
+    "info": {"title": "diag-d2 batch without content", "version": "1.0.0"},
+    "servers": [{"url": "https://management.azure.com"}],
+    "paths": {
+        "/batch": {
+            "post": {
+                "operationId": "callArmApi",
+                "summary": "Call ARM GET requests in a batch",
+                "parameters": [
+                    {"name": "api-version", "in": "query", "required": True,
+                     "schema": {"type": "string", "default": "2020-06-01"}}
+                ],
+                "requestBody": {"required": True, "content": {"application/json": {"schema": {
+                    "type": "object", "required": ["requests"],
+                    "properties": {"requests": {"type": "array", "items": {
+                        "type": "object", "required": ["httpMethod", "url"],
+                        "properties": {
+                            "httpMethod": {"type": "string", "enum": ["GET"]},
+                            "url": {"type": "string", "description": "Relative ARM path including api-version"},
+                        }}}}}}}},
+                "responses": {"200": {"description": "OK"}},
+            }
+        }
+    },
+}
+
 QUESTION = "ツールを使って、サブスクリプションの名前を5件だけ教えて。ツールの結果やエラーはそのまま見せて。"
 
 
@@ -141,6 +189,21 @@ def ops(endpoint: str, agent_name: str, questions=None) -> int:
 
 def main() -> int:
     env = load_env()
+    if "--generic" in sys.argv:
+        project_name = env["PROJECT_ENDPOINT"].rstrip("/").rsplit("/", 1)[-1]
+        conn = (f"/subscriptions/{env['SUBSCRIPTION_ID']}/resourceGroups/{env['RESOURCE_GROUP']}/providers/"
+                f"Microsoft.CognitiveServices/accounts/{env['ACCOUNT_NAME']}/projects/{project_name}/connections/azure-arm-readonly")
+        global QUESTION
+        QUESTION = (f"ツールで subscriptions/{env['SUBSCRIPTION_ID']} を api-version=2022-12-01 で GET し、"
+                    "displayName を答えて。エラーならエラー内容をそのまま見せて。")
+        credential = DefaultAzureCredential(exclude_interactive_browser_credential=True)
+        with AIProjectClient(endpoint=env["PROJECT_ENDPOINT"], credential=credential) as project:
+            for label, spec in (("D1", SPEC_D1), ("D2", SPEC_D2)):
+                try:
+                    run(project, label, spec, "gpt-6.1-terra", conn)
+                except Exception as err:  # noqa: BLE001
+                    print(f"エージェント作成などで失敗: {err}")
+        return 0
     if "--size" in sys.argv:
         qs = [(l, q.replace("{sub}", env["SUBSCRIPTION_ID"])) for l, q in SIZE_QUESTIONS]
         return ops(env["PROJECT_ENDPOINT"], env["AGENT_NAME"], qs)
