@@ -58,7 +58,7 @@ Microsoft Learn の MCP ツールは公式ドキュメントの検索・閲覧�
 
 ## 4. ツール仕様
 
-OpenAPI 定義：[azure-arm-openapi.json](azure-arm-openapi.json)（OpenAPI 3.0.3、サーバー `https://management.azure.com`）
+OpenAPI 定義：README の手順 4 で作る `spec.json`（OpenAPI 3.0.3、サーバー `https://management.azure.com`）
 
 OpenAPI 定義は、エージェントが呼んでよい API の一覧と使い方を書いたもの。エージェントはここに定義された API しか呼べない。各 API の `description` を読んで使う API を選び、パラメーターや本文（KQL など）を埋める。Foundry はそのリクエストに、接続 `azure-arm-readonly`（プロジェクトのマネージド ID）のトークンを付けて ARM に送る。
 
@@ -88,7 +88,7 @@ ARM の `/batch` は使わない。Foundry の OpenAPI ツールでは `tool_use
 | --- | --- |
 | 種類 | プロンプトエージェント |
 | モデル | gpt-6.1-terra（2026-10-26） |
-| 指示文 | [agent-instructions.md](agent-instructions.md)。`{{MANAGEMENT_GROUP_ID}}` は構築時に管理グループ ID（既定はテナント ID）に置換する |
+| 指示文 | README の手順 4 で作る `instructions.md`。`{{MANAGEMENT_GROUP_ID}}` は構築時に管理グループ ID（既定はテナント ID）に置換する |
 | ツール | OpenAPI ツール `azure_arm`（4 操作）、MCP ツール `microsoft_learn`（公式ドキュメントの検索・取得） |
 | 回答 | 質問と同じ言語。質問に直接答え、根拠となる数値やリソース名を示す。役に立つ場合は推奨アクションを添える |
 
