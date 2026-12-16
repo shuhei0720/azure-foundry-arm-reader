@@ -14,6 +14,7 @@ cd azure-foundry-arm-reader
 | --- | --- |
 | [`scripts/setup.sh`](scripts/setup.sh) | 一括構築スクリプト |
 | [`scripts/ask.py`](scripts/ask.py) | 作成したエージェントに質問する |
+| [`scripts/diagnose.sh`](scripts/diagnose.sh) | うまく動かないときに環境を点検する |
 | [`scripts/cleanup.sh`](scripts/cleanup.sh) | 作成したものをすべて削除する |
 | [`scripts/create_agent.py`](scripts/create_agent.py) | エージェントを作成する（setup.sh から呼ばれる） |
 | [`infra/main.bicep`](infra/main.bicep) | Foundry リソース・プロジェクト・モデルデプロイ |
@@ -127,6 +128,8 @@ flowchart TD
 ```
 
 ロールの反映には最大10分ほどかかります。最初の質問で権限エラーが出たら、少し待ってから再実行してください。
+
+うまく動かないときは `./scripts/diagnose.sh` で、権限、接続、デプロイ、エージェントへの質問までを一通り点検できます。
 
 `too_many_requests`（429）が出たら容量不足です。`-c` を大きくして setup.sh を再実行してください。スクリプトは実行前にモデルの枠（`az cognitiveservices usage list`）を確認して表示します。
 
