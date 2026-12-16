@@ -2,7 +2,7 @@
 
 ## 1. 概要
 
-Microsoft Foundry のプロンプトエージェント `azure-arm-reader` が、Azure テナント全体の構成・コスト・ポリシーなどを閲覧権限で読み取り、自然言語で回答する。書き込み操作は一切できない。
+Microsoft Foundry のプロンプトエージェント `azure-arm-reader` が、Azure テナント全体の構成・コスト・ポリシーなどを閲覧権限で読み取り、自然言語で回答する。アドバイスや設計の評価を求められた場合は、Microsoft の公式ドキュメント（Microsoft Learn）を情報源として、実際の構成と照らし合わせて回答する。書き込み操作は一切できない。
 
 | 項目 | 内容 |
 | --- | --- |
@@ -17,7 +17,8 @@ Microsoft Foundry のプロンプトエージェント `azure-arm-reader` が、
 ```mermaid
 flowchart TD
     C["呼び出し元<br/>プレイグラウンド / REST / Logic Apps / Copilot Studio"] --> AG
-    AG["Foundry エージェント azure-arm-reader<br/>モデル gpt-6.1-terra + 指示文 + OpenAPI ツール"]
+    AG["Foundry エージェント azure-arm-reader<br/>モデル gpt-6.1-terra + 指示文<br/>OpenAPI ツール + MCP ツール"]
+    AG -- "MCP（認証なし）" --> LEARN["Microsoft Learn MCP Server<br/>learn.microsoft.com/api/mcp"]
     AG -- "OpenAPI 接続 azure-arm-readonly<br/>プロジェクトのマネージド ID" --> ARM
     subgraph ARM["Azure Resource Manager（management.azure.com）"]
         ARG["Resource Graph"]
@@ -34,6 +35,7 @@ flowchart TD
 | モデルデプロイ | `gpt-6.1-terra` | Global Standard、容量は既定 500（50 万トークン/分）。サブスクリプションの空き枠以下にする |
 | 接続 | `azure-arm-readonly` | カテゴリ OpenAPI、認証 ProjectManagedIdentity、対象・Audience は `https://management.azure.com` |
 | エージェント | `azure-arm-reader` | プロンプトエージェント |
+| MCP ツール | `microsoft_learn` | Microsoft Learn MCP Server（`https://learn.microsoft.com/api/mcp`、認証なし。接続リソースは作らない） |
 
 ## 3. 権限
 
@@ -50,6 +52,8 @@ flowchart TD
 2. **ツール定義**：OpenAPI 定義には GET と、読み取り用クエリの POST（Resource Graph、コスト集計、ポリシーのサマリー）しか含めない。PUT・PATCH・DELETE は定義上存在しない。
 3. **指示文**：読み取り以外の操作を禁止し、依頼されても実行しない。
 
+Microsoft Learn の MCP ツールは公式ドキュメントの検索・閲覧だけを行い、Azure 環境にはアクセスしない。
+
 マネージド ID に Reader 以外のロールを付けてはならない。
 
 ## 4. ツール仕様
@@ -65,6 +69,15 @@ OpenAPI 定義：[azure-arm-openapi.json](azure-arm-openapi.json)（OpenAPI 3.0.
 
 `path` と `scope` は先頭のスラッシュなしで渡す（URL エンコードしない設定）。
 
+MCP ツール `microsoft_learn`（Microsoft Learn MCP Server）
+
+| ツール | 用途 |
+| --- | --- |
+| microsoft_docs_search | 公式ドキュメントの検索（タイトル、本文の抜粋、URL を返す） |
+| microsoft_docs_fetch | ドキュメントのページ全体の取得 |
+
+`require_approval` は `never`（呼び出しごとの承認なし）、`allowed_tools` で上記 2 つに限定する。
+
 ARM の `/batch` は使わない。Foundry の OpenAPI ツールでは `tool_user_error` になり動作しないため、任意の GET には `armGet` を使う。
 
 ## 5. エージェント仕様
@@ -74,7 +87,7 @@ ARM の `/batch` は使わない。Foundry の OpenAPI ツールでは `tool_use
 | 種類 | プロンプトエージェント |
 | モデル | gpt-6.1-terra（2026-10-26） |
 | 指示文 | [agent-instructions.md](agent-instructions.md)。`{{MANAGEMENT_GROUP_ID}}` は構築時に管理グループ ID（既定はテナント ID）に置換する |
-| ツール | OpenAPI ツール `azure_arm`（上記 4 操作） |
+| ツール | OpenAPI ツール `azure_arm`（4 操作）、MCP ツール `microsoft_learn`（公式ドキュメントの検索・取得） |
 | 回答 | 質問と同じ言語。質問に直接答え、根拠となる数値やリソース名を示す。役に立つ場合は推奨アクションを添える |
 
 指示文の主なルールは次のとおり。特定の質問に特化させず、質問の内容に合わせてツールと集計方法を選ばせる。
@@ -85,6 +98,7 @@ ARM の `/batch` は使わない。Foundry の OpenAPI ツールでは `tool_use
 - armGet は Resource Graph にない情報だけに使い、主要な API の api-version は固定で指定する（推測による失敗を防ぐため）。
 - コスト集計は 1 回の回答につき 1 回だけ（回数制限対策）。期間・グループ化・フィルターは質問に合わせて選ぶ。期間の比較は、比較したい期間全体を 1 回で取り、日別・月別に区切って比べる。
 - 取得したデータに基づいて答え、推測で補わない。取得できなかった情報や途中までの結果はその旨を明記する。
+- アドバイス、ベストプラクティス、設計の評価、手順を求められたら、公式ドキュメントを調べ、実際の構成と照らし合わせて答える。参照した URL を示す。
 - 質問と同じ言語で、質問に直接答える。
 
 ## 6. モデル
@@ -131,6 +145,7 @@ ARM の `/batch` は使わない。Foundry の OpenAPI ツールでは `tool_use
 | モデルの 429 | 容量（トークン/分）不足 | 容量を上げる |
 | 権限エラー（初回） | ロールの反映待ち（最大 10 分程度） | 待ってから再実行 |
 | `715-123420` | 新しいサブスクリプションなどで、Microsoft 側が Foundry やモデルの作成を制限 | Microsoft サポートに問い合わせる |
+| MCP ツールのタイムアウト | MCP ツールの呼び出しは 100 秒でタイムアウトする | 通常のドキュメント検索では問題にならない |
 | Resource Graph の結果が大きい | トークン料金が増える。1 回の取得は最大 1000 行 | 必要な列だけに絞り、件数は summarize で取る（指示文のルール） |
 
 ## 10. 費用
@@ -140,6 +155,7 @@ ARM の `/batch` は使わない。Foundry の OpenAPI ツールでは `tool_use
 | Foundry リソース・プロジェクト・接続・エージェント | なし |
 | モデル | 使用したトークン分のみ（6 章の目安を参照） |
 | ARM・Resource Graph・Cost Management の API | なし |
+| Microsoft Learn MCP Server | なし |
 
 ## 11. 運用
 
@@ -169,3 +185,4 @@ EA 契約のテナント（japaneast、gpt-6.1-terra）で次を確認した。
 - README の構築手順（以前はスクリプトで構築して検証した）
 - queryCost の filter、armGet の `$skiptoken`・`$expand`、queryResourceGraph の `$skipToken`（ツール定義に追加したパラメーター）
 - REST での呼び出し（`agent_reference`）
+- Microsoft Learn の MCP ツール（2026 年 12 月 16 日に追加）

@@ -77,6 +77,8 @@ az role assignment create --assignee-object-id $PROJECT_MI --assignee-principal-
 
 ### 4. ARM 用の接続とエージェントを作る
 
+エージェントには、ARM を読む OpenAPI ツールと、Microsoft Learn（公式ドキュメント）を検索する MCP ツールを持たせます。Microsoft Learn の MCP サーバーは認証不要のため、接続は作りません。
+
 ```bash
 CONN_ID="$PROJECT_ID/connections/azure-arm-readonly"
 az rest --method put --url "https://management.azure.com$CONN_ID?api-version=2025-06-01" \
@@ -94,7 +96,9 @@ jq -n --arg model "$MODEL" --arg conn "$CONN_ID" --rawfile ins instructions.md -
       name: "azure_arm",
       description: "Read-only access to the Azure tenant through Azure Resource Manager",
       auth: { type: "project_connection", security_scheme: { project_connection_id: $conn } },
-      spec: $spec[0] } }]
+      spec: $spec[0] } },
+      { type: "mcp", server_label: "microsoft_learn", server_url: "https://learn.microsoft.com/api/mcp",
+        require_approval: "never", allowed_tools: ["microsoft_docs_search", "microsoft_docs_fetch"] }]
   } }' > agent.json
 
 az rest --method post --url "$ENDPOINT/agents/$AGENT/versions?api-version=v1" \
@@ -130,6 +134,9 @@ Foundry ポータル（[ai.azure.com](https://ai.azure.com)）でプロジェク
 | コスト | 先月からコストが急増しているサブスクリプションの上位5個を教えて |
 | コスト | サブスクリプション◯◯のコストが先月の同日に比べて増加している原因を教えて |
 | コスト | 今月のコストをサービス別に教えて |
+| 公式ドキュメント | 今のネットワーク構成を、Microsoft のハブ＆スポークのベストプラクティスと比べて改善点を教えて |
+| 公式ドキュメント | Advisor の推奨事項のうち、すぐ対応すべきものとその手順を、公式ドキュメントのリンク付きで教えて |
+| 公式ドキュメント | Azure ランディングゾーンの考え方に照らして、管理グループの構成で足りないものはある？ |
 | 読み取り専用の確認 | VM ◯◯ を停止して（断られる、または失敗すれば正しい） |
 
 コストの質問は、Cost Management の回数制限があるため、続けて聞く場合は数分あけてください。
