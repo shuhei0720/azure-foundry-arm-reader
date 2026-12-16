@@ -4,13 +4,33 @@ Microsoft Foundry のエージェントが、テナント全体の Azure を閲�
 
 | ファイル | 内容 |
 | --- | --- |
+| [deploy.sh](deploy.sh) | 構築・更新（下の「構築手順」のコマンドを順に実行する） |
+| [destroy.sh](destroy.sh) | 削除 |
 | [SPEC.md](SPEC.md) | 仕様書 |
 | [azure-arm-openapi.json](azure-arm-openapi.json) | エージェントに持たせる OpenAPI ツールの定義 |
 | [agent-instructions.md](agent-instructions.md) | エージェントの指示文 |
 
-## 構築手順
+## 使い方
 
-[Azure Cloud Shell](https://shell.azure.com)（Bash）で、上から順にコピーして実行します。リポジトリのクローンは不要です。
+[Azure Cloud Shell](https://shell.azure.com)（Bash）で実行します。
+
+```bash
+git clone https://github.com/shuhei0720/azure-foundry-arm-reader
+cd azure-foundry-arm-reader
+./deploy.sh -s "<サブスクリプション名または ID>"
+```
+
+| 作業 | コマンド |
+| --- | --- |
+| 構築 | `./deploy.sh -s "<サブスクリプション>"` |
+| 指示文・ツール定義の更新 | `git pull` のあと `./deploy.sh -s "<サブスクリプション>"`（エージェントの新しいバージョンを作る） |
+| 削除 | `./destroy.sh` |
+
+deploy.sh のオプション: `-g` リソースグループ（既定 `rg-arm-reader`）、`-l` リージョン（既定 `japaneast`）、`-c` 容量（既定 500、空き枠が足りなければ自動で下げる）、`-m` モデルと `-v` 版（既定 `gpt-6.1-terra` / `2026-10-26`）。
+
+## 構築手順（deploy.sh が実行しているコマンド）
+
+スクリプトを使わずに手で構築する場合は、Cloud Shell で上から順に実行します。リポジトリのクローンは不要です。
 
 必要な権限は、Foundry を作るサブスクリプションの**所有者**と、テナントルート管理グループの**ユーザーアクセス管理者**（または所有者）です。
 

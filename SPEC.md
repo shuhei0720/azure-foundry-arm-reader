@@ -145,11 +145,11 @@ ARM の `/batch` は使わない。Foundry の OpenAPI ツールでは `tool_use
 
 | 作業 | 方法 |
 | --- | --- |
-| 構築 | [README.md](README.md) の構築手順 1〜4 |
-| 指示文・ツール定義の変更 | ファイルを更新し、README の手順 4 を再実行（エージェントの新しいバージョンが作られる） |
-| モデルの変更 | 新しいモデルをデプロイし、手順 4 の `MODEL` を変えて再実行 |
-| 読み取り範囲の変更 | 古い Reader の割り当てを削除して新しい管理グループに付け直し、`MG_ID` を変えて手順 4 を再実行 |
-| 削除 | README の削除手順（Reader の割り当て、リソースグループ、論理削除された Foundry リソース） |
+| 構築 | `./deploy.sh -s "<サブスクリプション>"`（コマンドの内容は README の構築手順 1〜4） |
+| 指示文・ツール定義の変更 | ファイルを更新し、`./deploy.sh` を再実行（エージェントの新しいバージョンが作られる） |
+| モデルの変更 | `./deploy.sh -m <モデル> -v <版>` で再実行 |
+| 読み取り範囲の変更 | 古い Reader の割り当てを削除して新しい管理グループに付け直し、`MG_ID` を変えて README の手順 4 を実行 |
+| 削除 | `./destroy.sh`（Reader の割り当て、リソースグループ、論理削除された Foundry リソース） |
 
 ## 12. 検証結果（2026 年 12 月 16 日）
 
@@ -166,6 +166,6 @@ EA 契約のテナント（japaneast、gpt-6.1-terra）で次を確認した。
 
 次は 2026 年 12 月 16 日時点で未検証。
 
-- README の CLI のみの構築手順（以前はスクリプトで構築して検証した）
+- deploy.sh / destroy.sh と README の構築手順（以前の setup.sh で構築して検証した）
 - queryCost の filter、armGet の `$skiptoken`・`$expand`、queryResourceGraph の `$skipToken`（ツール定義に追加したパラメーター）
 - REST での呼び出し（`agent_reference`）
