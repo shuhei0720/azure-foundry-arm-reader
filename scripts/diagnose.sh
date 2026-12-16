@@ -70,4 +70,7 @@ rm -f "$BODY"
 section "7. エージェントに質問: $QUESTION"
 "$REPO_DIR/.venv/bin/python" "$SCRIPT_DIR/ask.py" "$QUESTION" 2>&1 | sed 's/^/  /'
 
+section "8. ツール定義の切り分け（一時エージェントで A: 最小 GET / B: 最小 POST / C: 本番定義）"
+"$REPO_DIR/.venv/bin/python" "$SCRIPT_DIR/diag_tool.py" 2>&1 | sed 's/^/  /'
+
 printf '\n点検が終わりました。この出力をそのまま貼ってください。\n'
