@@ -124,17 +124,6 @@ fi
 MG_ID="${MANAGEMENT_GROUP:-$TENANT_ID}"
 READER_SCOPE="/providers/Microsoft.Management/managementGroups/$MG_ID"
 
-cat <<EOF
-
-構築内容:
-  リソースグループ : $RESOURCE_GROUP（$LOCATION）
-  Foundry リソース : $ACCOUNT_NAME
-  プロジェクト     : $PROJECT_NAME
-  モデル           : $MODEL（$MODEL_VERSION / $SKU / 容量 $CAPACITY）
-  エージェント     : $AGENT_NAME
-  Reader の範囲    : $READER_SCOPE $( $TENANT_ROLES || echo '（付与しない）')
-EOF
-
 # ---- モデルの枠を確認 ----
 QUOTA_FREE="$(az cognitiveservices usage list -l "$LOCATION" -o json 2>/dev/null | python3 -c '
 import json, sys
@@ -152,12 +141,35 @@ for u in items:
 if [[ -n "$QUOTA_FREE" ]]; then
   read -r QUOTA_FREE QUOTA_USED QUOTA_LIMIT <<<"$QUOTA_FREE"
   echo "モデルの枠: 使用中 $QUOTA_USED / 上限 $QUOTA_LIMIT（空き $QUOTA_FREE、1 = 1,000 TPM）"
-  if (( QUOTA_FREE < CAPACITY )); then
-    warn "容量 $CAPACITY に対して空き枠が $QUOTA_FREE しかありません。同じデプロイを更新する場合は問題ありませんが、新規作成では失敗します。-c で容量を下げるか、枠の引き上げを申請してください"
+  # 既存デプロイの容量は「使用中」に含まれるので、更新時はその分を空きに足して判定する
+  EXISTING_CAP=0
+  if [[ -n "$ACCOUNT_NAME" ]]; then
+    EXISTING_CAP="$(az cognitiveservices account deployment show -g "$RESOURCE_GROUP" -n "$ACCOUNT_NAME" \
+      --deployment-name "$MODEL" --query sku.capacity -o tsv 2>/dev/null || true)"
+    EXISTING_CAP="${EXISTING_CAP:-0}"
+  fi
+  AVAILABLE=$(( QUOTA_FREE + EXISTING_CAP ))
+  if (( AVAILABLE < 1 )); then
+    die "$MODEL（$SKU）の空き枠がありません。枠の引き上げを申請するか、-m で別のモデルを指定してください"
+  fi
+  if (( AVAILABLE < CAPACITY )); then
+    warn "容量 $CAPACITY に対して空き枠が $AVAILABLE しかないため、容量を $AVAILABLE に下げてデプロイします"
+    CAPACITY=$AVAILABLE
   fi
 else
   warn "$MODEL（$SKU）の枠を確認できませんでした。このリージョンで提供されていない可能性があります"
 fi
+
+cat <<EOF
+
+構築内容:
+  リソースグループ : $RESOURCE_GROUP（$LOCATION）
+  Foundry リソース : $ACCOUNT_NAME
+  プロジェクト     : $PROJECT_NAME
+  モデル           : $MODEL（$MODEL_VERSION / $SKU / 容量 $CAPACITY）
+  エージェント     : $AGENT_NAME
+  Reader の範囲    : $READER_SCOPE $( $TENANT_ROLES || echo '（付与しない）')
+EOF
 
 # ロール定義 ID を名前から引く（Foundry User は旧名 Azure AI User）
 role_id() {
