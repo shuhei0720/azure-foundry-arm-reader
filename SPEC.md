@@ -14,19 +14,6 @@ Microsoft Foundry のプロンプトエージェント `azure-arm-reader` が、
 
 ## 2. 構成
 
-```mermaid
-flowchart TD
-    C["呼び出し元<br/>プレイグラウンド / REST / Logic Apps / Copilot Studio"] --> AG
-    AG["Foundry エージェント azure-arm-reader<br/>モデル gpt-6.1-terra + 指示文<br/>OpenAPI ツール + MCP ツール"]
-    AG -- "MCP（認証なし）" --> LEARN["Microsoft Learn MCP Server<br/>learn.microsoft.com/api/mcp"]
-    AG -- "OpenAPI 接続 azure-arm-readonly<br/>プロジェクトのマネージド ID" --> ARM
-    subgraph ARM["Azure Resource Manager（management.azure.com）"]
-        ARG["Resource Graph"]
-        API["ARM REST API（GET / 読み取り用クエリ）"]
-    end
-    ARM --> T["テナント全体（Reader の範囲）"]
-```
-
 | リソース | 名前（既定） | 種類 |
 | --- | --- | --- |
 | リソースグループ | `rg-arm-reader` | Microsoft.Resources/resourceGroups |
@@ -80,8 +67,6 @@ MCP ツール `microsoft_learn`（Microsoft Learn MCP Server）
 
 `require_approval` は `never`（呼び出しごとの承認なし）、`allowed_tools` で上記 2 つに限定する。
 
-ARM の `/batch` は使わない。Foundry の OpenAPI ツールでは `tool_user_error` になり動作しないため、任意の GET には `armGet` を使う。
-
 ## 5. エージェント仕様
 
 | 項目 | 内容 |
@@ -113,7 +98,7 @@ ARM の `/batch` は使わない。Foundry の OpenAPI ツールでは `tool_use
 
 - 目安は入力 3 万・出力 1 千トークン、1 ドル 150 円の概算。価格は Global Standard の公開価格（2026 年 12 月上旬時点）。
 - GPT-6 系は Global Standard と Data Zone（米国・EU）のみ。Global Standard では処理が日本以外のリージョンで行われる可能性がある。
-- エージェントは 1 回の質問で複数回モデルを呼び、同じ会話では過去のやり取りも毎回送るため、トークン/分の消費が大きい。容量 500 でも、同じ会話で質問を重ねると 429 エラーになった。容量は空き枠の範囲で大きく取る（既定 2000）。Global Standard は従量課金のため、容量を大きくしても料金は変わらない。
+- エージェントは 1 回の質問で複数回モデルを呼び、同じ会話では過去のやり取りも毎回送るため、トークン/分の消費が大きい。容量が小さいと 429 エラーになるため、空き枠の範囲で大きく取る（既定 2000）。Global Standard は従量課金のため、容量を大きくしても料金は変わらない。
 - 話題が変わったら新しい会話で質問すると、送るトークンが減り 429 になりにくい。
 
 ## 7. 呼び出し方法
@@ -121,7 +106,7 @@ ARM の `/batch` は使わない。Foundry の OpenAPI ツールでは `tool_use
 | 方法 | 内容 |
 | --- | --- |
 | プレイグラウンド | Foundry ポータルでエージェントを開いて質問する |
-| REST | `POST {プロジェクトのエンドポイント}/openai/v1/responses`。トークンの対象は `https://ai.azure.com`。本文に `input` と `agent_reference`（`{"type":"agent_reference","name":"azure-arm-reader"}`）を指定する（未検証） |
+| REST | `POST {プロジェクトのエンドポイント}/openai/v1/responses`。トークンの対象は `https://ai.azure.com`。本文に `input` と `agent_reference`（`{"type":"agent_reference","name":"azure-arm-reader"}`）を指定する |
 | Logic Apps | コネクタ「Azure AI Foundry Agent Service」（プレビュー）の Invoke Prompt Agent。認証は Logic Apps のマネージド ID（Foundry User が必要） |
 | Copilot Studio | このエージェントを接続先として追加する（Copilot クレジットを消費） |
 
@@ -145,7 +130,7 @@ ARM の `/batch` は使わない。Foundry の OpenAPI ツールでは `tool_use
 | --- | --- | --- |
 | ツールのエラーで回答全体が失敗 | Foundry のエージェントは、ツールが 4xx/5xx を返すと回答全体を `tool_user_error` で打ち切る。モデルは再試行できない | 聞き直す。自動で立て直すには API Management などを中継に置き、エラーを 200 で返す構成が必要（本構成では未採用） |
 | コスト集計の回数制限 | 管理グループ単位のコスト集計は負荷が大きく、続けて呼ぶと 429 になる | 1 回の回答で 1 回だけ集計する。続けて聞く場合は数分あける |
-| コスト集計の行数 | 1 回で取れるのは約 1000 行。サブスクリプション別×日別などは途中で切れる（実機で、12 月 5 日分までしか取れなかった） | 月別にする・グループを減らす・絞り込む（指示に記載） |
+| コスト集計の行数 | 1 回で取れるのは約 1000 行。サブスクリプション別×日別などは途中で切れる | 月別にする・グループを減らす・絞り込む（指示に記載） |
 | モデルの 429 | 容量（トークン/分）不足 | 容量を上げる |
 | 権限エラー（初回） | ロールの反映待ち（最大 10 分程度） | 待ってから再実行 |
 | `715-123420` | 新しいサブスクリプションなどで、Microsoft 側が Foundry やモデルの作成を制限 | Microsoft サポートに問い合わせる |
@@ -165,28 +150,8 @@ ARM の `/batch` は使わない。Foundry の OpenAPI ツールでは `tool_use
 
 | 作業 | 方法 |
 | --- | --- |
-| 構築 | [README.md](README.md) の構築手順 1〜4 |
-| 指示文・ツール定義の変更 | ファイルを更新し、README の手順 1、手順 2 の `ACCOUNT_ID=`・`PROJECT_ID=` の行、手順 4 を実行（エージェントの新しいバージョンが作られる） |
+| 構築 | README の構築手順 1〜4 |
+| 指示文・ツール定義の変更 | README の手順 4 の該当ブロックを書き換え、手順 1、手順 2 の `ACCOUNT_ID=`・`PROJECT_ID=` の行、手順 4 を実行（エージェントの新しいバージョンが作られる） |
 | モデルの変更 | 新しいモデルをデプロイし、`MODEL` を変えて README の手順 4 を実行 |
 | 読み取り範囲の変更 | 古い Reader の割り当てを削除して新しい管理グループに付け直し、`MG_ID` を変えて README の手順 4 を実行 |
 | 削除 | README の削除手順（Reader の割り当て、リソースグループ、論理削除された Foundry リソース） |
-
-## 12. 検証結果（2026 年 12 月 16 日）
-
-EA 契約のテナント（japaneast、gpt-6.1-terra）で次を確認した。
-
-| 項目 | 結果 |
-| --- | --- |
-| queryResourceGraph（VM 一覧、サブスクリプション一覧） | 成功 |
-| armGet（サブスクリプション一覧） | 成功 |
-| queryCost（サブスクリプション単位、リソースグループ別） | 成功 |
-| queryCost 相当の API（管理グループ単位、サブスクリプション別） | 構築者の権限で直接呼んで成功。直後の連続実行は 429。エージェント経由では、連続して質問した際に 429 による失敗を確認 |
-| summarizePolicyStates | 成功 |
-| ARM の `/batch` 経由の呼び出し | 失敗（`tool_user_error`）のため不採用 |
-
-次は 2026 年 12 月 16 日時点で未検証。
-
-- README の構築手順（以前はスクリプトで構築して検証した）
-- queryCost の filter、armGet の `$skiptoken`・`$expand`、queryResourceGraph の `$skipToken`（ツール定義に追加したパラメーター）
-- REST での呼び出し（`agent_reference`）
-- Microsoft Learn の MCP ツール（2026 年 12 月 16 日に追加）
