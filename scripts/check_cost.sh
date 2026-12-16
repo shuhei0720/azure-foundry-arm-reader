@@ -9,7 +9,12 @@ MG="${READER_SCOPE##*/}"
 URL="https://management.azure.com/providers/Microsoft.Management/managementGroups/$MG/providers/Microsoft.CostManagement/query?api-version=2023-11-01"
 for G in SubscriptionName ResourceGroupName; do
   echo "== 管理グループ $MG / $G 別"
-  az rest --method post --url "$URL" \
-    --body "{\"type\":\"ActualCost\",\"timeframe\":\"MonthToDate\",\"dataset\":{\"granularity\":\"None\",\"aggregation\":{\"totalCost\":{\"name\":\"Cost\",\"function\":\"Sum\"}},\"grouping\":[{\"type\":\"Dimension\",\"name\":\"$G\"}]}}" \
-    --query "properties.rows[:3]" -o json 2>&1 | tail -5
+  BODY="{\"type\":\"ActualCost\",\"timeframe\":\"MonthToDate\",\"dataset\":{\"granularity\":\"None\",\"aggregation\":{\"totalCost\":{\"name\":\"Cost\",\"function\":\"Sum\"}},\"grouping\":[{\"type\":\"Dimension\",\"name\":\"$G\"}]}}"
+  for i in 1 2 3 4 5; do
+    START=$(date +%s)
+    OUT="$(az rest --method post --url "$URL" --body "$BODY" --query "properties.rows[:3]" -o json 2>&1)"
+    echo "  試行 $i（$(( $(date +%s) - START ))秒）: $(echo "$OUT" | tr -d '\n' | cut -c1-200)"
+    grep -q "429" <<<"$OUT" || break
+    sleep 60
+  done
 done
