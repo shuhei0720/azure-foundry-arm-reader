@@ -403,7 +403,7 @@
             "description": "Cost rows"
           }
         },
-        "description": "Aggregate cost. Choose timeframe, cost type and grouping to match the question. Cost Management is heavily throttled: call this at most once per answer."
+        "description": "Aggregate cost. Choose timeframe, cost type and grouping to match the question. Cost Management is heavily throttled: call this at most once per answer. Rows returned = grouping combinations x time buckets; only about 1000 rows come back, so prefer Monthly over Daily when grouping by many subscriptions or resource groups."
       }
     },
     "/{scope}/providers/Microsoft.PolicyInsights/policyStates/latest/summarize": {
