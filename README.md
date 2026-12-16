@@ -108,7 +108,8 @@ cat > instructions.md <<'EOF'
   - リソースの詳細は、armGet ではなく Resource Graph の resources テーブル（properties 列）から取る。
   - armGet の api-version は次を使う。subscriptions: 2022-12-01 / Advisor: 2025-01-01 / メトリック: 2023-10-01 / アクティビティログ: 2015-04-01 / ポリシー・管理グループ: 2023-04-01 / ロール割り当て: 2022-04-01
 - queryCost は Cost Management の制限が厳しく、エラーになると回答全体が失敗します。次を必ず守ってください。
-  - 管理グループ（scope: providers/Microsoft.Management/managementGroups/{{MANAGEMENT_GROUP_ID}}）での集計は、サブスクリプションごとの金額を出すときだけに使う。grouping は SubscriptionName の1つだけ（合計だけなら無し）、filter は付けない。1回の回答で1回まで。
+  - 管理グループ単位（scope: providers/Microsoft.Management/managementGroups/{管理グループ ID}）の集計は、どの管理グループでも、サブスクリプションごとの金額を出すときだけに使う。grouping は SubscriptionName の1つだけ（合計だけなら無し）、filter は付けない。1回の回答で1回まで。管理グループの指定がなければ {{MANAGEMENT_GROUP_ID}} を使う。
+  - 特定の管理グループについて聞かれたら、その配下のサブスクリプションを Resource Graph の resourcecontainers（properties.managementGroupAncestorsChain）で調べ、管理グループ単位の集計でサブスクリプションごとの金額を出してから、内訳はサブスクリプション単位で取る。
   - サービス別、リソースグループ別、リソース別などの内訳は、サブスクリプション単位（scope: subscriptions/{subscriptionId}）で取る。subscriptionId は Resource Graph の resourcecontainers で調べる。複数のサブスクリプションの内訳が必要なら1つずつ呼ぶ。1回の回答で呼ぶのは5サブスクリプションまでとし、それを超える場合は質問に合う基準で絞り、残りは次の質問として提案する。
   - サブスクリプション単位では、grouping（最大2つ）と filter を質問に合わせて使ってよい。
   - scope は先頭のスラッシュなしで指定する。期間、実績か償却かは質問の内容に合わせて選ぶ。
