@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Azure ARM Read Tools",
-    "version": "2.0.0",
-    "description": "Tenant-wide READ-ONLY access to Azure Resource Manager REST APIs and Azure Resource Graph. Only GET and read-only POST queries are allowed. The identity has only the Reader role, so any write is denied by Azure."
+    "version": "3.0.0",
+    "description": "Tenant-wide READ-ONLY access to Azure Resource Manager. Only GET requests and read-only query POSTs (Resource Graph, Cost Management query, policy state summary) are defined. The identity has only the Reader role, so any write is denied by Azure."
   },
   "servers": [
     {
@@ -96,21 +96,114 @@
         }
       }
     },
-    "/batch": {
-      "post": {
-        "operationId": "callArmApi",
-        "summary": "Call any Azure Resource Manager REST API",
-        "description": "Send one or more READ-ONLY ARM REST requests (GET, or POST to query endpoints only) across the tenant. 'url' is a path relative to https://management.azure.com and MUST include ?api-version=. To work tenant-wide, first list subscriptions with GET /subscriptions?api-version=2022-12-01 (or management groups with GET /providers/Microsoft.Management/managementGroups?api-version=2023-04-01), then call per-subscription APIs for each one (up to 20 requests per call). Examples: GET /subscriptions/{subId}/providers/Microsoft.Advisor/recommendations?api-version=2025-01-01 ; GET {resourceId}/providers/Microsoft.Insights/metrics?api-version=2023-10-01&metricnames=Percentage%20CPU&timespan=P7D ; POST /subscriptions/{subId}/providers/Microsoft.CostManagement/query?api-version=2023-11-01 with a JSON body. Check each item's httpStatusCode in the response. More examples: GET /providers/Microsoft.Management/managementGroups/{mgId}/descendants?api-version=2023-04-01 ; GET /providers/Microsoft.Management/managementGroups/{mgId}/providers/Microsoft.Authorization/policyAssignments?api-version=2023-04-01 ; GET /subscriptions/{subId}/providers/Microsoft.Authorization/policyAssignments?api-version=2023-04-01 ; GET /providers/Microsoft.Authorization/policyDefinitions/{id}?api-version=2023-04-01 ; POST /subscriptions/{subId}/providers/Microsoft.PolicyInsights/policyStates/latest/summarize?api-version=2019-10-01 ; GET /subscriptions/{subId}/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01",
+    "/{path}": {
+      "get": {
+        "operationId": "armGet",
+        "summary": "GET any Azure Resource Manager path (read-only)",
+        "description": "Read any ARM resource or collection with GET. 'path' is the ARM path WITHOUT the leading slash and WITHOUT the query string. Examples: subscriptions ; subscriptions/{subId} ; subscriptions/{subId}/providers/Microsoft.Advisor/recommendations ; {resourceId without leading slash}/providers/Microsoft.Insights/metrics (with metricnames, timespan, interval, aggregation) ; subscriptions/{subId}/providers/Microsoft.Insights/eventtypes/management/values (activity log, with $filter) ; providers/Microsoft.Management/managementGroups/{mgId}/descendants ; subscriptions/{subId}/providers/Microsoft.Authorization/policyAssignments ; subscriptions/{subId}/providers/Microsoft.Authorization/roleAssignments. For listing many resources prefer queryResourceGraph.",
         "parameters": [
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "x-ms-skip-url-encoding": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "ARM path without leading slash and without query string"
+          },
+          {
+            "name": "api-version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "API version for the resource type, e.g. 2022-12-01 for subscriptions, 2025-01-01 for Advisor, 2023-10-01 for metrics, 2023-04-01 for policy and management groups, 2022-04-01 for role assignments"
+          },
+          {
+            "name": "$filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "$top",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "metricnames",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "timespan",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "ISO 8601, e.g. P7D"
+          },
+          {
+            "name": "interval",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "e.g. PT1H"
+          },
+          {
+            "name": "aggregation",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "e.g. Average,Maximum"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Resource or collection"
+          }
+        }
+      }
+    },
+    "/{scope}/providers/Microsoft.CostManagement/query": {
+      "post": {
+        "operationId": "queryCost",
+        "summary": "Query actual or amortized cost (read-only)",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "path",
+            "required": true,
+            "x-ms-skip-url-encoding": true,
+            "description": "Scope without leading slash: subscriptions/{subscriptionId}, subscriptions/{subscriptionId}/resourceGroups/{rg}, or providers/Microsoft.Management/managementGroups/{mgId}",
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "api-version",
             "in": "query",
             "required": true,
             "schema": {
               "type": "string",
-              "default": "2020-06-01",
+              "default": "2023-11-01",
               "enum": [
-                "2020-06-01"
+                "2023-11-01"
               ]
             }
           }
@@ -122,35 +215,109 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "requests"
+                  "type",
+                  "timeframe",
+                  "dataset"
                 ],
                 "properties": {
-                  "requests": {
-                    "type": "array",
-                    "maxItems": 20,
-                    "items": {
-                      "type": "object",
-                      "required": [
-                        "httpMethod",
-                        "url"
-                      ],
-                      "properties": {
-                        "httpMethod": {
-                          "type": "string",
-                          "enum": [
-                            "GET",
-                            "POST"
-                          ],
-                          "description": "GET for reads. POST only for read-only query endpoints (Microsoft.CostManagement/query, Microsoft.PolicyInsights/policyStates/.../summarize or queryResults). Never use POST for actions such as start, stop, restart, listKeys or regenerate."
-                        },
-                        "url": {
-                          "type": "string",
-                          "description": "Relative ARM path including api-version"
-                        },
-                        "content": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "ActualCost",
+                      "AmortizedCost"
+                    ]
+                  },
+                  "timeframe": {
+                    "type": "string",
+                    "enum": [
+                      "MonthToDate",
+                      "BillingMonthToDate",
+                      "TheLastMonth",
+                      "TheLastBillingMonth",
+                      "WeekToDate",
+                      "Custom"
+                    ]
+                  },
+                  "timePeriod": {
+                    "type": "object",
+                    "description": "Only when timeframe is Custom",
+                    "properties": {
+                      "from": {
+                        "type": "string",
+                        "description": "e.g. 2026-11-01T00:00:00Z"
+                      },
+                      "to": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "dataset": {
+                    "type": "object",
+                    "required": [
+                      "granularity",
+                      "aggregation"
+                    ],
+                    "properties": {
+                      "granularity": {
+                        "type": "string",
+                        "enum": [
+                          "None",
+                          "Daily",
+                          "Monthly"
+                        ]
+                      },
+                      "aggregation": {
+                        "type": "object",
+                        "required": [
+                          "totalCost"
+                        ],
+                        "properties": {
+                          "totalCost": {
+                            "type": "object",
+                            "required": [
+                              "name",
+                              "function"
+                            ],
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "enum": [
+                                  "Cost",
+                                  "PreTaxCost",
+                                  "CostUSD"
+                                ]
+                              },
+                              "function": {
+                                "type": "string",
+                                "enum": [
+                                  "Sum"
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "grouping": {
+                        "type": "array",
+                        "items": {
                           "type": "object",
-                          "additionalProperties": true,
-                          "description": "JSON body for read-only POST queries"
+                          "required": [
+                            "type",
+                            "name"
+                          ],
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "Dimension",
+                                "TagKey"
+                              ]
+                            },
+                            "name": {
+                              "type": "string",
+                              "description": "e.g. ResourceGroupName, ServiceName, ResourceId, MeterCategory, SubscriptionName"
+                            }
+                          }
                         }
                       }
                     }
@@ -162,10 +329,51 @@
         },
         "responses": {
           "200": {
-            "description": "Array of responses"
+            "description": "Cost rows"
+          }
+        }
+      }
+    },
+    "/{scope}/providers/Microsoft.PolicyInsights/policyStates/latest/summarize": {
+      "post": {
+        "operationId": "summarizePolicyStates",
+        "summary": "Summarize latest policy compliance for a scope (read-only)",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "path",
+            "required": true,
+            "x-ms-skip-url-encoding": true,
+            "description": "Scope without leading slash: subscriptions/{subscriptionId}, subscriptions/{subscriptionId}/resourceGroups/{rg}, or providers/Microsoft.Management/managementGroups/{mgId}",
+            "schema": {
+              "type": "string"
+            }
           },
-          "202": {
-            "description": "Accepted; poll Location header"
+          {
+            "name": "api-version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "default": "2019-10-01",
+              "enum": [
+                "2019-10-01"
+              ]
+            }
+          },
+          {
+            "name": "$top",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 10
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Summary"
           }
         }
       }

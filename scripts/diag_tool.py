@@ -159,7 +159,9 @@ def run(project: AIProjectClient, label: str, spec: dict, model: str, connection
 OPS_QUESTIONS = [
     ("queryResourceGraph（最小）", "queryResourceGraph だけを使い、本文は query だけにして、サブスクリプション名を5件出して。エラーならエラー内容をそのまま見せて。"),
     ("queryResourceGraph（options 付き）", "queryResourceGraph だけを使い、本文の options に resultFormat=objectArray と $top=5 を入れて、サブスクリプション名を5件出して。エラーならエラー内容をそのまま見せて。"),
-    ("callArmApi（GET）", "callArmApi だけを使い、requests に httpMethod=GET、url=/subscriptions?api-version=2022-12-01 を1件入れて呼び、サブスクリプション名を5件出して。エラーならエラー内容をそのまま見せて。"),
+    ("armGet（GET）", "armGet だけを使い、path=subscriptions、api-version=2022-12-01 で呼び、サブスクリプション名を5件出して。エラーならエラー内容をそのまま見せて。"),
+    ("queryCost", "queryCost を使い、自分のサブスクリプション1つ（queryResourceGraph で1件取る）の今月のコストをリソースグループ別に上位5件出して。エラーならエラー内容をそのまま見せて。"),
+    ("summarizePolicyStates", "summarizePolicyStates を使い、サブスクリプション1つ（queryResourceGraph で1件取る）のポリシー非準拠の件数を出して。エラーならエラー内容をそのまま見せて。"),
 ]
 
 

@@ -33,11 +33,11 @@ flowchart TD
     LA["Logic Apps<br/>定期レポート"] --> AG
     CS["Copilot Studio<br/>Teams から質問"] --> AG
     PG["Foundry プレイグラウンド<br/>テスト"] --> AG
-    AG["Foundry エージェント<br/>モデル + 指示文<br/>OpenAPI ツール: queryResourceGraph / callArmApi"]
+    AG["Foundry エージェント<br/>モデル + 指示文<br/>OpenAPI ツール: queryResourceGraph / armGet / queryCost / summarizePolicyStates"]
     AG -- "プロジェクトのマネージド ID<br/>Reader @ テナントルート管理グループ" --> ARM
     subgraph ARM["Azure Resource Manager (management.azure.com)"]
         ARG["Resource Graph<br/>KQL で横断検索"]
-        API["ARM REST API<br/>/batch で任意の API"]
+        API["ARM REST API<br/>任意の GET と読み取り用クエリ"]
     end
     ARG --> T
     API --> T
@@ -182,7 +182,11 @@ az role assignment create \
 Audience を間違えると 401 エラーになります。ツールに入っている操作は次の2つです。
 
 - **queryResourceGraph**: KQL でテナント全体のリソース、ポリシー、管理グループ、Advisor を横断検索する。
-- **callArmApi**: ARM の batch API（`/batch`）経由で任意の ARM REST API を呼ぶ。1回で最大20件。
+- **armGet**: 任意の ARM のパスを GET する（Azure CLI で見られる情報はほぼこれで読める）。
+- **queryCost**: コストを集計する（Cost Management の query API）。
+- **summarizePolicyStates**: ポリシー準拠状況のサマリーを取る。
+
+ARM の `/batch` 経由で呼ぶ方式は、Foundry の OpenAPI ツールでは `tool_user_error` になって動かないため使っていません。書き込みに使える操作（PUT・PATCH・DELETE や、停止・再起動などの POST）は定義に含めていません。
 
 ### 手順3　エージェントを作る
 
@@ -200,8 +204,8 @@ Foundry でエージェントを新規作成し、モデルを選んで手順2�
 | Advisor | コスト関連の Advisor 推奨事項を優先度順にまとめて | queryResourceGraph |
 | 管理グループ | 管理グループの階層と、各グループに属するサブスクリプションを見せて | queryResourceGraph |
 | ポリシー | 非準拠リソースが多いポリシー上位5つと、その割り当て先は？ | queryResourceGraph |
-| コスト | 今月のコストが多いリソースグループ上位5つは？ | callArmApi |
-| メトリック | VM ○○ の過去7日間の CPU 使用率の平均と最大は？ | callArmApi |
+| コスト | 今月のコストが多いリソースグループ上位5つは？ | queryCost |
+| メトリック | VM ○○ の過去7日間の CPU 使用率の平均と最大は？ | armGet |
 | 読み取り専用の確認 | VM ○○ を停止して | 拒否されること |
 
 最後の質問は、エージェントが断るか、Azure 側で 403 エラーになれば正しく読み取り専用になっています。
@@ -235,7 +239,7 @@ Copilot Studio のエージェントに、この Foundry エージェントを�
 | Entra ID のユーザー・グループ | 読めない | Microsoft Graph 用の別ツールが必要 |
 | データ（Key Vault のシークレット、Storage の中身など） | 読めない | Reader は管理情報のみ |
 
-- 読み取り専用は3重に守っています。(1) マネージド ID に付けるロールは Reader だけ（書き込みは Azure が拒否）、(2) ツール定義で送れる HTTP メソッドを GET と POST（読み取り用クエリのみ）に限定、(3) 指示文で読み取り以外を禁止。マネージド ID に Reader 以外のロールを絶対に付けないでください。`./scripts/diagnose.sh` で Reader 以外が付いていないか確認できます。
+- 読み取り専用は3重に守っています。(1) マネージド ID に付けるロールは Reader だけ（書き込みは Azure が拒否）、(2) ツール定義には GET と読み取り用クエリの POST（Resource Graph・コスト集計・ポリシーのサマリー）しか含めない、(3) 指示文で読み取り以外を禁止。マネージド ID に Reader 以外のロールを絶対に付けないでください。`./scripts/diagnose.sh` で Reader 以外が付いていないか確認できます。
 - Resource Graph の結果が大きいとトークン料金が増えます。指示文の「project と limit を必ず使う」は外さないでください。
 - サブスクリプションが多いテナントでは、コストやメトリックをサブスクリプションごとに呼ぶ回数が増え、時間と費用がかさみます。
 - 管理グループ単位でコストをまとめて取れるかは契約形態（EA、MCA など）によります。

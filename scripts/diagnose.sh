@@ -63,9 +63,8 @@ if az rest --method post --url "https://management.azure.com/providers/Microsoft
      --body @"$BODY" --query "{count:count, data:data}" -o json 2>&1 | sed 's/^/  /'; then
   ok "Resource Graph（queryResourceGraph と同じ呼び方）"
 fi
-echo '{"requests":[{"httpMethod":"GET","url":"/subscriptions?api-version=2022-12-01"}]}' > "$BODY"
-az rest --method post --url "https://management.azure.com/batch?api-version=2020-06-01" \
-  --body @"$BODY" --query "responses[].{status:httpStatusCode, count:length(content.value)}" -o json 2>&1 | sed 's/^/  /'
+az rest --method get --url "https://management.azure.com/subscriptions?api-version=2022-12-01" \
+  --query "{count:length(value)}" -o json 2>&1 | sed 's/^/  /' && ok "ARM の GET（armGet と同じ呼び方）"
 rm -f "$BODY"
 
 section "7. エージェントに質問: $QUESTION"
