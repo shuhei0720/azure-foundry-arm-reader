@@ -138,12 +138,22 @@ cat <<EOF
 EOF
 
 # ---- モデルの枠を確認 ----
-QUOTA="$(az cognitiveservices usage list -l "$LOCATION" \
-  --query "[?name.value=='OpenAI.$SKU.$MODEL'] | [0].[currentValue, limit]" -o tsv 2>/dev/null || true)"
-if [[ -n "$QUOTA" ]]; then
-  read -r QUOTA_USED QUOTA_LIMIT <<<"$QUOTA"
-  QUOTA_FREE="$(python3 -c "print(int(float('$QUOTA_LIMIT') - float('$QUOTA_USED')))")"
-  echo "モデルの枠: 使用中 ${QUOTA_USED%.*} / 上限 ${QUOTA_LIMIT%.*}（空き $QUOTA_FREE、1 = 1,000 TPM）"
+QUOTA_FREE="$(az cognitiveservices usage list -l "$LOCATION" -o json 2>/dev/null | python3 -c '
+import json, sys
+name = sys.argv[1]
+try:
+    items = json.load(sys.stdin)
+except ValueError:
+    sys.exit(0)
+for u in items:
+    if u.get("name", {}).get("value") == name:
+        used, limit = float(u.get("currentValue") or 0), float(u.get("limit") or 0)
+        print(int(limit - used), int(used), int(limit))
+        break
+' "OpenAI.$SKU.$MODEL" || true)"
+if [[ -n "$QUOTA_FREE" ]]; then
+  read -r QUOTA_FREE QUOTA_USED QUOTA_LIMIT <<<"$QUOTA_FREE"
+  echo "モデルの枠: 使用中 $QUOTA_USED / 上限 $QUOTA_LIMIT（空き $QUOTA_FREE、1 = 1,000 TPM）"
   if (( QUOTA_FREE < CAPACITY )); then
     warn "容量 $CAPACITY に対して空き枠が $QUOTA_FREE しかありません。同じデプロイを更新する場合は問題ありませんが、新規作成では失敗します。-c で容量を下げるか、枠の引き上げを申請してください"
   fi
