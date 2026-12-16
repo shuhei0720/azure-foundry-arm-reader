@@ -1,0 +1,176 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Azure ARM Read Tools",
+    "version": "2.0.0",
+    "description": "Tenant-wide read access to Azure Resource Manager REST APIs and Azure Resource Graph. Actual permissions are limited by the identity's Azure RBAC role (Reader at the tenant root management group)."
+  },
+  "servers": [
+    {
+      "url": "https://management.azure.com"
+    }
+  ],
+  "paths": {
+    "/providers/Microsoft.ResourceGraph/resources": {
+      "post": {
+        "operationId": "queryResourceGraph",
+        "summary": "Run an Azure Resource Graph KQL query",
+        "description": "Query Azure resources with KQL across the whole tenant. Do not specify subscriptions: omit both 'subscriptions' and 'managementGroups' to search every subscription the identity can read, or set managementGroups to the tenant root management group. Use tables such as resources, resourcecontainers (subscriptions, resource groups, management groups: type == 'microsoft.management/managementgroups'), policyresources (policy assignments, definitions, compliance states, exemptions), advisorresources, securityresources, healthresources. Always use 'project' and 'limit' (100 or less).",
+        "parameters": [
+          {
+            "name": "api-version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "default": "2024-04-01",
+              "enum": [
+                "2024-04-01"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "query"
+                ],
+                "properties": {
+                  "subscriptions": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Usually omit. Only set to narrow the search."
+                  },
+                  "query": {
+                    "type": "string",
+                    "description": "KQL query, e.g. resources | where type =~ 'microsoft.compute/virtualmachines' | project name, location, resourceGroup | limit 50"
+                  },
+                  "options": {
+                    "type": "object",
+                    "properties": {
+                      "resultFormat": {
+                        "type": "string",
+                        "enum": [
+                          "objectArray"
+                        ],
+                        "default": "objectArray"
+                      },
+                      "$top": {
+                        "type": "integer",
+                        "default": 100
+                      },
+                      "authorizationScopeFilter": {
+                        "type": "string",
+                        "enum": [
+                          "AtScopeAndBelow",
+                          "AtScopeAndAbove",
+                          "AtScopeExact",
+                          "AtScopeAboveAndBelow"
+                        ],
+                        "default": "AtScopeAndBelow"
+                      }
+                    }
+                  },
+                  "managementGroups": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Optional. Management group IDs; the tenant root management group ID equals the tenant ID."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Query results"
+          }
+        }
+      }
+    },
+    "/batch": {
+      "post": {
+        "operationId": "callArmApi",
+        "summary": "Call any Azure Resource Manager REST API",
+        "description": "Send one or more ARM REST requests across the tenant. 'url' is a path relative to https://management.azure.com and MUST include ?api-version=. To work tenant-wide, first list subscriptions with GET /subscriptions?api-version=2022-12-01 (or management groups with GET /providers/Microsoft.Management/managementGroups?api-version=2023-04-01), then call per-subscription APIs for each one (up to 20 requests per call). Examples: GET /subscriptions/{subId}/providers/Microsoft.Advisor/recommendations?api-version=2025-01-01 ; GET {resourceId}/providers/Microsoft.Insights/metrics?api-version=2023-10-01&metricnames=Percentage%20CPU&timespan=P7D ; POST /subscriptions/{subId}/providers/Microsoft.CostManagement/query?api-version=2023-11-01 with a JSON body. Check each item's httpStatusCode in the response. More examples: GET /providers/Microsoft.Management/managementGroups/{mgId}/descendants?api-version=2023-04-01 ; GET /providers/Microsoft.Management/managementGroups/{mgId}/providers/Microsoft.Authorization/policyAssignments?api-version=2023-04-01 ; GET /subscriptions/{subId}/providers/Microsoft.Authorization/policyAssignments?api-version=2023-04-01 ; GET /providers/Microsoft.Authorization/policyDefinitions/{id}?api-version=2023-04-01 ; POST /subscriptions/{subId}/providers/Microsoft.PolicyInsights/policyStates/latest/summarize?api-version=2019-10-01 ; GET /subscriptions/{subId}/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01",
+        "parameters": [
+          {
+            "name": "api-version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "default": "2020-06-01",
+              "enum": [
+                "2020-06-01"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "requests"
+                ],
+                "properties": {
+                  "requests": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "httpMethod",
+                        "url"
+                      ],
+                      "properties": {
+                        "httpMethod": {
+                          "type": "string",
+                          "enum": [
+                            "GET",
+                            "POST",
+                            "PUT",
+                            "PATCH",
+                            "DELETE"
+                          ]
+                        },
+                        "url": {
+                          "type": "string",
+                          "description": "Relative ARM path including api-version"
+                        },
+                        "content": {
+                          "type": "object",
+                          "additionalProperties": true,
+                          "description": "JSON body for POST/PUT/PATCH"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Array of responses"
+          },
+          "202": {
+            "description": "Accepted; poll Location header"
+          }
+        }
+      }
+    }
+  }
+}
