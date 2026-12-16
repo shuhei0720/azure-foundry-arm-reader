@@ -13,6 +13,7 @@ from pathlib import Path
 
 from azure.ai.projects import AIProjectClient
 from azure.identity import DefaultAzureCredential
+from openai import APIStatusError
 
 ENV_FILE = Path(__file__).resolve().parent.parent / "arm-reader.env"
 
@@ -42,7 +43,13 @@ def main() -> int:
     credential = DefaultAzureCredential(exclude_interactive_browser_credential=True)
     with AIProjectClient(endpoint=args.endpoint, credential=credential) as project:
         with project.get_openai_client(agent_name=args.agent_name) as client:
-            response = client.responses.create(input=args.question)
+            try:
+                response = client.responses.create(input=args.question)
+            except APIStatusError as err:
+                # エラーの本文をそのまま出す（ツール呼び出しの失敗理由が入っていることがある）
+                print(f"エラー {err.status_code}: {err.message}", file=sys.stderr)
+                print(err.response.text, file=sys.stderr)
+                return 1
             print(response.output_text)
     return 0
 
