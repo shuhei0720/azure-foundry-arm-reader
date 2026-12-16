@@ -108,8 +108,33 @@ def run(project: AIProjectClient, label: str, spec: dict, model: str, connection
         project.agents.delete_version(agent_name=agent.name, agent_version=agent.version)
 
 
+OPS_QUESTIONS = [
+    ("queryResourceGraph（最小）", "queryResourceGraph だけを使い、本文は query だけにして、サブスクリプション名を5件出して。エラーならエラー内容をそのまま見せて。"),
+    ("queryResourceGraph（options 付き）", "queryResourceGraph だけを使い、本文の options に resultFormat=objectArray と $top=5 を入れて、サブスクリプション名を5件出して。エラーならエラー内容をそのまま見せて。"),
+    ("callArmApi（GET）", "callArmApi だけを使い、requests に httpMethod=GET、url=/subscriptions?api-version=2022-12-01 を1件入れて呼び、サブスクリプション名を5件出して。エラーならエラー内容をそのまま見せて。"),
+]
+
+
+def ops(endpoint: str, agent_name: str) -> int:
+    """本番エージェントに、操作ごとに質問して、どの呼び方で失敗するかを見る。"""
+    credential = DefaultAzureCredential(exclude_interactive_browser_credential=True)
+    with AIProjectClient(endpoint=endpoint, credential=credential) as project:
+        with project.get_openai_client(agent_name=agent_name) as client:
+            for label, question in OPS_QUESTIONS:
+                print(f"\n--- {label} ---")
+                try:
+                    r = client.responses.create(input=question)
+                    print("成功:")
+                    print(r.output_text)
+                except APIStatusError as err:
+                    print(f"失敗 {err.status_code}: {err.response.text}")
+    return 0
+
+
 def main() -> int:
     env = load_env()
+    if "--ops" in sys.argv:
+        return ops(env["PROJECT_ENDPOINT"], env["AGENT_NAME"])
     endpoint = env["PROJECT_ENDPOINT"]
     sub = env["SUBSCRIPTION_ID"]
     rg = env["RESOURCE_GROUP"]
@@ -117,7 +142,7 @@ def main() -> int:
     project_name = endpoint.rstrip("/").rsplit("/", 1)[-1]
     connection_id = (f"/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.CognitiveServices"
                      f"/accounts/{account}/projects/{project_name}/connections/azure-arm-readonly")
-    model = sys.argv[1] if len(sys.argv) > 1 else "gpt-6.1-terra"
+    model = next((a for a in sys.argv[1:] if not a.startswith("--")), "gpt-6.1-terra")
     spec_c = json.loads((REPO / "azure-arm-openapi.json").read_text(encoding="utf-8"))
 
     credential = DefaultAzureCredential(exclude_interactive_browser_credential=True)
