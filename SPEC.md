@@ -60,6 +60,8 @@ Microsoft Learn の MCP ツールは公式ドキュメントの検索・閲覧�
 
 OpenAPI 定義：[azure-arm-openapi.json](azure-arm-openapi.json)（OpenAPI 3.0.3、サーバー `https://management.azure.com`）
 
+OpenAPI 定義は、エージェントが呼んでよい API の一覧と使い方を書いたもの。エージェントはここに定義された API しか呼べない。各 API の `description` を読んで使う API を選び、パラメーターや本文（KQL など）を埋める。Foundry はそのリクエストに、接続 `azure-arm-readonly`（プロジェクトのマネージド ID）のトークンを付けて ARM に送る。
+
 | 操作 | メソッドとパス | api-version | 用途 |
 | --- | --- | --- | --- |
 | queryResourceGraph | POST `/providers/Microsoft.ResourceGraph/resources` | 2024-04-01 | KQL によるテナント横断検索（リソースの一覧・件数・設定、サブスクリプション、管理グループ、ポリシー、Advisor など）。1 回最大 1000 行、`$skipToken` で続きを取得 |

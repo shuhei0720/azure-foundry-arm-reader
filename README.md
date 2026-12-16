@@ -5,7 +5,7 @@ Microsoft Foundry のエージェントが、テナント全体の Azure を閲�
 | ファイル | 内容 |
 | --- | --- |
 | [SPEC.md](SPEC.md) | 仕様書 |
-| [azure-arm-openapi.json](azure-arm-openapi.json) | エージェントに持たせる OpenAPI ツールの定義 |
+| [azure-arm-openapi.json](azure-arm-openapi.json) | エージェントが呼んでよい ARM の API（4つ、読み取りのみ）とその使い方の定義 |
 | [agent-instructions.md](agent-instructions.md) | エージェントの指示文 |
 
 ## 構築手順
