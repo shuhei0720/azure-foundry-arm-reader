@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # setup.sh で作ったものをすべて削除する。
-#   - 管理グループに付けた Reader / Cost Management Reader
+#   - 管理グループに付けた Reader
 #   - リソースグループ（Foundry リソース、プロジェクト、エージェント、モデルデプロイ）
 #   - 論理削除された Foundry リソースの完全削除（同じ名前で作り直せるようにする）
 #
@@ -30,9 +30,7 @@ fi
 az account set --subscription "$SUBSCRIPTION_ID"
 
 echo "ロール割り当てを削除しています"
-for role in "Reader" "Cost Management Reader"; do
-  az role assignment delete --assignee "$PROJECT_PRINCIPAL_ID" --role "$role" --scope "$READER_SCOPE" -o none 2>/dev/null || true
-done
+az role assignment delete --assignee "$PROJECT_PRINCIPAL_ID" --role "Reader" --scope "$READER_SCOPE" -o none 2>/dev/null || true
 
 echo "リソースグループを削除しています（数分かかります）"
 az group delete -n "$RESOURCE_GROUP" --yes -o none
