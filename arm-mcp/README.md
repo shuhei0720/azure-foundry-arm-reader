@@ -1,6 +1,6 @@
 # ARM MCP サーバーで Azure テナントを読み取る
 
-Foundry のエージェントが ARM MCP サーバーでテナント全体の Azure を読み取り、Microsoft Learn の公式ドキュメントも参照して質問に答えます。仕様は [SPEC.md](SPEC.md) を参照してください。
+Foundry のエージェントが ARM MCP サーバーでテナント全体の Azure を読み取り、Microsoft Learn の公式ドキュメントも参照して質問に答えます。
 
 ## 構築手順
 
