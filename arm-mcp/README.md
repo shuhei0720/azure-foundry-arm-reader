@@ -98,6 +98,14 @@ az rest --method post --url "$ENDPOINT/agents/$AGENT/versions?api-version=v1" \
 
 Foundry ポータル（[ai.azure.com](https://ai.azure.com)）でプロジェクト `arm-mcp` のエージェント `azure-arm-mcp-reader` を開き、プレイグラウンドで質問します。
 
+CLI で試す場合:
+
+```bash
+az rest --method post --url "$ENDPOINT/openai/v1/responses" --resource https://ai.azure.com \
+  --body "{\"input\":\"サブスクリプションの数と名前を教えて\",\"agent_reference\":{\"type\":\"agent_reference\",\"name\":\"$AGENT\"}}" \
+  --query "output[-1].content[0].text" -o tsv
+```
+
 ## 更新
 
 指示文やツールを変えたら、4 の該当ブロックを書き換えたうえで、1 の変数を設定し、2 の `ACCOUNT_ID=` と `PROJECT_ID=` の行を実行してから、4 を再実行します。エージェントは新しいバージョンになります。
