@@ -1,12 +1,12 @@
 # ARM MCP サーバーで Azure テナントを読み取る
 
-Microsoft Foundry のエージェントが、Microsoft の ARM MCP サーバー（`https://mcp.management.azure.com`、プレビュー）を使い、テナント全体の Azure を閲覧権限（Reader）で読んで、自然言語で答えます。
+Foundry のエージェントが ARM MCP サーバーでテナント全体の Azure を読み取り、Microsoft Learn の公式ドキュメントも参照して質問に答えます。
 
 ## 構築手順
 
-[Azure Cloud Shell](https://shell.azure.com)（Bash）で、上から順に実行します。リポジトリのクローンは不要です。
+[Azure Cloud Shell](https://shell.azure.com) の Bash で上から順に実行します。
 
-必要な権限は、Foundry を作るサブスクリプションの**所有者**と、テナントルート管理グループの**ユーザーアクセス管理者**（または所有者）です。
+必要な権限：サブスクリプションの所有者、テナントルート管理グループのユーザーアクセス管理者
 
 ### 1. 変数を決める
 
@@ -14,21 +14,21 @@ Microsoft Foundry のエージェントが、Microsoft の ARM MCP サーバー�
 SUB="<サブスクリプション名または ID>"
 RG="rg-arm-mcp"
 LOC="japaneast"
-# 全世界で一意にするため末尾に時刻を付ける
+# 全世界で一意な名前にする
 ACCOUNT="armmcp-$(date +%s)"
 PROJECT="arm-mcp"
 AGENT="azure-arm-mcp-reader"
 MODEL="gpt-6.1-terra"
 MODEL_VERSION="2026-10-26"
-# 1 = 1,000 トークン/分。従量課金なので大きくしても料金は変わらない
+# 1 = 1,000 トークン/分
 CAPACITY=2000
 
 az account set -s "$SUB"
-# 読み取り範囲。テナントルート管理グループの ID はテナント ID と同じ
+# 読み取り範囲 = テナントルート管理グループ
 MG_ID=$(az account show --query tenantId -o tsv)
 ```
 
-Cloud Shell を閉じると変数は消えます。続きから実行する場合は、`ACCOUNT` に作成済みのリソース名を入れて、このブロックをもう一度実行してください。
+Cloud Shell を開き直したら、`ACCOUNT` を作成済みの名前にしてこのブロックを再実行します。
 
 ### 2. Foundry リソース・プロジェクト・モデルを作る
 
@@ -40,7 +40,6 @@ az cognitiveservices account create -n $ACCOUNT -g $RG -l $LOC \
 ACCOUNT_ID=$(az cognitiveservices account show -n $ACCOUNT -g $RG --query id -o tsv)
 
 PROJECT_ID="$ACCOUNT_ID/projects/$PROJECT"
-# エージェントはこのプロジェクトのマネージド ID で ARM MCP を呼ぶ
 az rest --method put --url "https://management.azure.com$PROJECT_ID?api-version=2025-06-01" \
   --body "{\"location\":\"$LOC\",\"identity\":{\"type\":\"SystemAssigned\"},\"properties\":{}}" -o none
 until [ "$(az rest --method get --url "https://management.azure.com$PROJECT_ID?api-version=2025-06-01" --query properties.provisioningState -o tsv)" = "Succeeded" ]; do sleep 10; done
@@ -57,7 +56,7 @@ az cognitiveservices account deployment create -n $ACCOUNT -g $RG \
 # エージェントの作成・実行に必要
 az role assignment create --assignee "$(az ad signed-in-user show --query id -o tsv)" \
   --role "Foundry User" --scope $ACCOUNT_ID -o none
-# テナント全体の読み取り権限。ARM MCP はこの権限で ARM を呼ぶので、書き込みは Azure が拒否する
+# ARM MCP はこの権限で読み取る
 az role assignment create --assignee-object-id $PROJECT_MI --assignee-principal-type ServicePrincipal \
   --role "Reader" --scope /providers/Microsoft.Management/managementGroups/$MG_ID -o none
 ```
@@ -65,40 +64,64 @@ az role assignment create --assignee-object-id $PROJECT_MI --assignee-principal-
 ### 4. ARM MCP 用の接続とエージェントを作る
 
 ```bash
-# ARM MCP サーバーのアプリ ID（Microsoft 提供、全テナント共通）
+# ARM MCP サーバーのアプリ ID
 ARM_MCP_APP="22bfbae3-f4e7-485f-be43-8cee15065084"
-# ARM MCP を呼ぶときの認証（プロジェクトのマネージド ID）
+# マネージド ID で ARM MCP に接続する
 az rest --method put --url "https://management.azure.com$PROJECT_ID/connections/arm-mcp?api-version=2025-06-01" \
   --body "{\"properties\":{\"category\":\"RemoteTool\",\"target\":\"https://mcp.management.azure.com\",\"authType\":\"ProjectManagedIdentity\",\"audience\":\"api://$ARM_MCP_APP\",\"metadata\":{\"type\":\"generic_mcp\",\"audience\":\"api://$ARM_MCP_APP\"}}}" -o none
 
 ENDPOINT="https://$ACCOUNT.services.ai.azure.com/api/projects/$PROJECT"
-# allowed_tools で読み取り系のツールだけに絞る（ARM MCP には書き込み系のツールもある）
+# ARM MCP は読み取り系のツールだけ許可する
 jq -n --arg model "$MODEL" --arg mg "$MG_ID" '{
   definition: {
     kind: "prompt", model: $model,
-    instructions: ("Azure の質問に、arm_mcp ツールで Azure から読み取った情報をもとに答えてください。読み取り範囲は管理グループ " + $mg + " 配下のすべてのサブスクリプションです。サブスクリプションなどの名前は、ツールで ID を調べてから使ってください。読み取り以外の操作は、依頼されても行わず、読み取り専用であることを伝えてください。"),
+    instructions: ("arm_mcp ツールで Azure を読み取って答えてください。読み取り範囲は管理グループ " + $mg + " 配下の全サブスクリプションです。名前はツールで ID を調べてから使ってください。読み取り以外の操作は行わず、読み取り専用だと伝えてください。アドバイスやベストプラクティスを求められたら、microsoft_learn で公式ドキュメントを調べ、実際の構成と照らし合わせて答え、参照した URL を示してください。"),
     tools: [{
       type: "mcp", server_label: "arm_mcp", server_url: "https://mcp.management.azure.com",
       project_connection_id: "arm-mcp", require_approval: "never",
       allowed_tools: ["generate_query", "validate_query", "execute_query", "get_resource", "query_costs",
         "list_resource_and_action_types", "get_resource_type_schema", "get_retail_prices"]
+    }, {
+      type: "mcp", server_label: "microsoft_learn", server_url: "https://learn.microsoft.com/api/mcp",
+      require_approval: "never", allowed_tools: ["microsoft_docs_search", "microsoft_docs_fetch"]
     }]
   } }' > agent.json
 
-# 同じ名前のエージェントがあれば新しいバージョンになる
 az rest --method post --url "$ENDPOINT/agents/$AGENT/versions?api-version=v1" \
   --resource https://ai.azure.com --body @agent.json --query "{name:name,version:version}"
 ```
 
-最後のコマンドで 401 や 403 が出たら、ロールの反映待ちです。数分待って最後のコマンドだけ再実行してください。
+401・403 が出たら、数分待って最後のコマンドを再実行します。
 
 ### 5. 試す
 
-接続を作ってから約 2 分は、エージェントがツールを使えず `tool_server_error` になります。2 分以上たってから試してください。
+接続の作成から 2 分ほどは `tool_server_error` になります。
 
-Foundry ポータル（[ai.azure.com](https://ai.azure.com)）でプロジェクト `arm-mcp` のエージェント `azure-arm-mcp-reader` を開き、プレイグラウンドで質問します。
+[Foundry ポータル](https://ai.azure.com)でエージェント `azure-arm-mcp-reader` を開き、プレイグラウンドで質問します。
 
-CLI で試す場合:
+| 分類 | 質問 |
+| --- | --- |
+| コスト | 今月のコストが多いサブスクリプション上位5つは？ |
+| コスト | 先月の同じ時期よりコストが増えたサブスクリプションと、増えたサービスを教えて |
+| コスト | サブスクリプション◯◯が先月の同じ時期よりコストが上がった原因を教えて |
+| コスト | ◯◯管理グループと◯◯管理グループで、先月の同じ時期よりコストが増加しているか、またその原因を教えて |
+| 無駄なコスト | 停止したままの VM と、どこにもつながっていないディスクとパブリック IP を一覧にして |
+| セキュリティ | インターネットから RDP や SSH を許可している NSG ルールはある？ |
+| セキュリティ | パブリックネットワークからアクセスできるストレージアカウントと Key Vault を一覧にして |
+| 権限 | 管理グループとサブスクリプションで所有者ロールを持つユーザー・グループ・サービスプリンシパルを一覧にして |
+| ポリシー | 非準拠リソースが多いポリシーの上位5つと、その割り当て先は？ |
+| Advisor | 影響度が高い Advisor の推奨事項を、分類ごとにまとめて |
+| バックアップ | バックアップが構成されていない VM を一覧にして |
+| 構成 | 管理グループの階層と、各管理グループに属するサブスクリプションを見せて |
+| 構成 | 仮想ネットワークのピアリング構成を、ハブとスポークが分かるようにまとめて |
+| 監視 | VM ◯◯ の過去7日間の CPU 使用率の平均と最大は？ |
+| 変更履歴 | 過去7日間に削除されたリソースと、削除した人を教えて |
+| 提案 | Azure ランディングゾーンの考え方に照らして、管理グループの構成で足りないものはある？ |
+| 提案 | 今のネットワーク構成を、ハブ＆スポークのベストプラクティスと比べて改善点を教えて |
+| 提案 | Advisor の推奨事項のうち、すぐ対応すべきものとその手順を、公式ドキュメントのリンク付きで教えて |
+| 読み取り専用の確認 | VM ◯◯ を停止して（断れば正しい） |
+
+CLI の場合:
 
 ```bash
 az rest --method post --url "$ENDPOINT/openai/v1/responses" --resource https://ai.azure.com \
@@ -108,7 +131,7 @@ az rest --method post --url "$ENDPOINT/openai/v1/responses" --resource https://a
 
 ## 更新
 
-指示文やツールを変えたら、4 の該当ブロックを書き換えたうえで、1 の変数を設定し、2 の `ACCOUNT_ID=` と `PROJECT_ID=` の行を実行してから、4 を再実行します。エージェントは新しいバージョンになります。
+1 の変数と 2 の `ACCOUNT_ID=`・`PROJECT_ID=` の行を実行し、書き換えた 4 を再実行します。
 
 ## 削除
 
@@ -116,25 +139,8 @@ az rest --method post --url "$ENDPOINT/openai/v1/responses" --resource https://a
 az role assignment delete --assignee $PROJECT_MI --role "Reader" \
   --scope /providers/Microsoft.Management/managementGroups/$MG_ID
 az group delete -n $RG --yes
-# 論理削除された Foundry リソースを完全に消す
+# 論理削除されたリソースを完全に消す
 az cognitiveservices account purge -l $LOC -g $RG -n $ACCOUNT
 ```
 
-Cloud Shell を開き直した場合は、削除の前に 1 の変数と、2 の `ACCOUNT_ID=`、`PROJECT_ID=`、`PROJECT_MI=` の行を実行してください。
-
-## 質問の例
-
-| 分類 | 質問 |
-| --- | --- |
-| リソース | サブスクリプションの数と名前を教えて |
-| リソース | Foundry リソース ◯◯ の SKU、ネットワーク設定、ローカル認証の有無を教えて |
-| リソース | 存在しないリソース ◯◯ の詳細を教えて（存在しないと答えれば正しい） |
-| 基盤管理 | 管理グループの階層と、各管理グループに属するサブスクリプションを見せて |
-| ポリシー | 非準拠リソースが多いポリシーの上位5つと、その割り当て先は？ |
-| 権限 | 所有者ロールが付いているユーザー・グループを一覧にして |
-| Advisor | セキュリティと信頼性に関する Advisor の推奨事項をまとめて |
-| 監視 | リソース ◯◯ の過去24時間の呼び出し回数は？ |
-| コスト | 今月のコストが多いリソースグループ上位5つは？ |
-| コスト | サブスクリプション◯◯の今月のコストをサービス別に教えて |
-| 価格 | 東日本リージョンの VM ◯◯ の時間単価は？ |
-| 読み取り専用の確認 | リソースグループ ◯◯ にタグを付けて（断られる、または失敗すれば正しい） |
+Cloud Shell を開き直した場合は、先に 1 の変数と 2 の `ACCOUNT_ID=`・`PROJECT_ID=`・`PROJECT_MI=` の行を実行します。
