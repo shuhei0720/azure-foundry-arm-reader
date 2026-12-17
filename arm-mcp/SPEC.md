@@ -20,7 +20,7 @@ Microsoft Foundry のプロンプトエージェント `azure-arm-mcp-reader` �
 | リソースグループ | `rg-arm-mcp` | Microsoft.Resources/resourceGroups |
 | Foundry リソース | `armmcp-<一意の値>` | Microsoft.CognitiveServices/accounts（kind: AIServices、SKU: S0） |
 | プロジェクト | `arm-mcp` | Microsoft.CognitiveServices/accounts/projects（システム割り当てマネージド ID） |
-| モデルデプロイ | `gpt-6.1-terra` | Global Standard、容量は既定 2000（200 万トークン/分）。サブスクリプションの空き枠以下にする |
+| モデルデプロイ | `gpt-6.1-terra` | Global Standard、容量は既定 3000（300 万トークン/分）。サブスクリプションの空き枠以下にする |
 | 接続 | `arm-mcp` | カテゴリ RemoteTool、認証 ProjectManagedIdentity、対象 `https://mcp.management.azure.com`、Audience `api://22bfbae3-f4e7-485f-be43-8cee15065084` |
 | エージェント | `azure-arm-mcp-reader` | プロンプトエージェント |
 | MCP ツール | `arm_mcp` | ARM MCP サーバー（`https://mcp.management.azure.com`、接続 `arm-mcp` で認証） |
@@ -105,7 +105,7 @@ MCP ツール `microsoft_learn`（Microsoft Learn MCP Server）
 - gpt-6.2-sol は、呼び出し時に `safety_identifier`（利用者を識別する値）を指定しないとエラーになる。
 - GPT-6 系は Global Standard と Data Zone（米国・EU）のみ。Global Standard では処理が日本以外のリージョンで行われる可能性がある。
 - 小さいモデル（mini 系など）は、名前から ID を調べずに利用者へ聞き返すなど、回答の質が下がる。
-- エージェントは 1 回の質問で複数回モデルを呼び、ツールの結果をそのままモデルに渡すため、トークン/分の消費が大きい。容量が小さいと 429 エラーになるため、空き枠の範囲で大きく取る（既定 2000）。Global Standard は従量課金のため、容量を大きくしても料金は変わらない。
+- エージェントは 1 回の質問で複数回モデルを呼び、ツールの結果をそのままモデルに渡すため、トークン/分の消費が大きい。容量が小さいと 429 エラーになるため、空き枠の範囲で大きく取る（既定 3000）。Global Standard は従量課金のため、容量を大きくしても料金は変わらない。
 - 話題が変わったら新しい会話で質問すると、送るトークンが減り 429 になりにくい。
 
 ## 7. 呼び出し方法

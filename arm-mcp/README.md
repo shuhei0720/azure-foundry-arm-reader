@@ -21,7 +21,7 @@ AGENT="azure-arm-mcp-reader"
 MODEL="gpt-6.1-terra"
 MODEL_VERSION="2026-10-26"
 # 1 = 1,000 トークン/分
-CAPACITY=2000
+CAPACITY=3000
 
 az account set -s "$SUB"
 # 読み取り範囲 = テナントルート管理グループ
