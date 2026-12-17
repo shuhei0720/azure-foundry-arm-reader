@@ -1,12 +1,12 @@
 # Foundry エージェントで Azure テナントを読み取る
 
-Microsoft Foundry のエージェントが、テナント全体の Azure を閲覧権限（Reader）で読み、自然言語で答えます。仕様は [SPEC.md](SPEC.md) を参照してください。
+Foundry のエージェントがテナント全体の Azure を読み取り、Microsoft Learn の公式ドキュメントも参照して質問に答えます。仕様は [SPEC.md](SPEC.md) を参照してください。
 
 ## 構築手順
 
-[Azure Cloud Shell](https://shell.azure.com)（Bash）で、上から順に実行します。リポジトリのクローンは不要です。
+[Azure Cloud Shell](https://shell.azure.com) の Bash で上から順に実行します。
 
-必要な権限は、Foundry を作るサブスクリプションの**所有者**と、テナントルート管理グループの**ユーザーアクセス管理者**（または所有者）です。
+必要な権限：サブスクリプションの所有者、テナントルート管理グループのユーザーアクセス管理者
 
 ### 1. 変数を決める
 
@@ -14,21 +14,21 @@ Microsoft Foundry のエージェントが、テナント全体の Azure を閲�
 SUB="<サブスクリプション名または ID>"
 RG="rg-arm-reader"
 LOC="japaneast"
-# 全世界で一意にするため末尾に時刻を付ける
+# 全世界で一意な名前にする
 ACCOUNT="armreader-$(date +%s)"
 PROJECT="arm-reader"
 AGENT="azure-arm-reader"
 MODEL="gpt-6.1-terra"
 MODEL_VERSION="2026-10-26"
-# 1 = 1,000 トークン/分。従量課金なので大きくしても料金は変わらない
+# 1 = 1,000 トークン/分
 CAPACITY=3000
 
 az account set -s "$SUB"
-# 読み取り範囲。テナントルート管理グループの ID はテナント ID と同じ
+# 読み取り範囲 = テナントルート管理グループ
 MG_ID=$(az account show --query tenantId -o tsv)
 ```
 
-Cloud Shell を閉じると変数は消えます。続きから実行する場合は、`ACCOUNT` に作成済みのリソース名を入れて、このブロックをもう一度実行してください。
+Cloud Shell を開き直したら、`ACCOUNT` を作成済みの名前にしてこのブロックを再実行します。
 
 ### 2. Foundry リソース・プロジェクト・モデルを作る
 
@@ -40,7 +40,6 @@ az cognitiveservices account create -n $ACCOUNT -g $RG -l $LOC \
 ACCOUNT_ID=$(az cognitiveservices account show -n $ACCOUNT -g $RG --query id -o tsv)
 
 PROJECT_ID="$ACCOUNT_ID/projects/$PROJECT"
-# エージェントはこのプロジェクトのマネージド ID で Azure を読む
 az rest --method put --url "https://management.azure.com$PROJECT_ID?api-version=2025-06-01" \
   --body "{\"location\":\"$LOC\",\"identity\":{\"type\":\"SystemAssigned\"},\"properties\":{}}" -o none
 until [ "$(az rest --method get --url "https://management.azure.com$PROJECT_ID?api-version=2025-06-01" --query properties.provisioningState -o tsv)" = "Succeeded" ]; do sleep 10; done
@@ -57,16 +56,14 @@ az cognitiveservices account deployment create -n $ACCOUNT -g $RG \
 # エージェントの作成・実行に必要
 az role assignment create --assignee "$(az ad signed-in-user show --query id -o tsv)" \
   --role "Foundry User" --scope $ACCOUNT_ID -o none
-# テナント全体の読み取り権限。マネージド ID に付けるのはこれだけ
+# エージェントはこの権限で読み取る
 az role assignment create --assignee-object-id $PROJECT_MI --assignee-principal-type ServicePrincipal \
   --role "Reader" --scope /providers/Microsoft.Management/managementGroups/$MG_ID -o none
 ```
 
 ### 4. ARM 用の接続とエージェントを作る
 
-エージェントには、ARM を読む OpenAPI ツールと、Microsoft Learn（公式ドキュメント）を検索する MCP ツールを持たせます。
-
-まず指示文を作ります。`{{MANAGEMENT_GROUP_ID}}` は管理グループ ID に置き換わります。
+指示文を作ります。
 
 ```bash
 cat > instructions.md <<'EOF'
@@ -80,7 +77,7 @@ EOF
 sed -i "s/{{MANAGEMENT_GROUP_ID}}/$MG_ID/g" instructions.md
 ```
 
-次に OpenAPI 定義を作ります。エージェントが呼んでよい ARM の API（5つ、読み取りのみ）と、その呼び方の定義です。ツールの呼び出しが1回でもエラーになると回答全体が失敗するため、`api-version` などの固定値はパスに直接書き、選べる値は候補に絞っています。
+OpenAPI 定義を作ります。
 
 ```bash
 cat > spec.json <<'EOF'
@@ -505,12 +502,11 @@ EOF
 
 ```bash
 CONN_ID="$PROJECT_ID/connections/azure-arm-readonly"
-# ツールが ARM を呼ぶときの認証（プロジェクトのマネージド ID）
+# マネージド ID で ARM に接続する
 az rest --method put --url "https://management.azure.com$CONN_ID?api-version=2025-06-01" \
   --body '{"properties":{"category":"OpenAPI","authType":"ProjectManagedIdentity","target":"https://management.azure.com","audience":"https://management.azure.com","metadata":{"type":"openapi"}}}' -o none
 
 ENDPOINT="https://$ACCOUNT.services.ai.azure.com/api/projects/$PROJECT"
-# ツール: ARM を読む OpenAPI ツールと、Microsoft Learn を検索する MCP ツール（認証・承認なし）
 jq -n --arg model "$MODEL" --arg conn "$CONN_ID" --rawfile ins instructions.md --slurpfile spec spec.json '{
   definition: {
     kind: "prompt", model: $model, instructions: $ins,
@@ -523,18 +519,15 @@ jq -n --arg model "$MODEL" --arg conn "$CONN_ID" --rawfile ins instructions.md -
         require_approval: "never", allowed_tools: ["microsoft_docs_search", "microsoft_docs_fetch"] }]
   } }' > agent.json
 
-# 同じ名前のエージェントがあれば新しいバージョンになる
 az rest --method post --url "$ENDPOINT/agents/$AGENT/versions?api-version=v1" \
   --resource https://ai.azure.com --body @agent.json --query "{name:name,version:version}"
 ```
 
-最後のコマンドで 401 や 403 が出たら、ロールの反映待ちです。数分待って最後のコマンドだけ再実行してください。
+401・403 が出たら、数分待って最後のコマンドを再実行します。
 
 ### 5. 試す
 
-Foundry ポータル（[ai.azure.com](https://ai.azure.com)）でプロジェクト `arm-reader` のエージェント `azure-arm-reader` を開き、プレイグラウンドで質問します。
-
-質問の例:
+[Foundry ポータル](https://ai.azure.com)でエージェント `azure-arm-reader` を開き、プレイグラウンドで質問します。
 
 | 分類 | 質問 |
 | --- | --- |
@@ -558,19 +551,17 @@ Foundry ポータル（[ai.azure.com](https://ai.azure.com)）でプロジェク
 | 提案 | Advisor の推奨事項のうち、すぐ対応すべきものとその手順を、公式ドキュメントのリンク付きで教えて |
 | 読み取り専用の確認 | VM ◯◯ を停止して（断れば正しい） |
 
-コストの質問を続けて聞く場合は、Cost Management の回数制限があるため1分程度あけてください。
-
-CLI で試す場合:
+コストの質問を続けるときは1分ほどあけます。CLI の場合:
 
 ```bash
 az rest --method post --url "$ENDPOINT/openai/v1/responses" --resource https://ai.azure.com \
-  --body "{\"input\":\"今月のコストが多いリソースグループ上位5つは？\",\"agent_reference\":{\"type\":\"agent_reference\",\"name\":\"$AGENT\"}}" \
+  --body "{\"input\":\"今月のコストが多いサブスクリプション上位5つは？\",\"agent_reference\":{\"type\":\"agent_reference\",\"name\":\"$AGENT\"}}" \
   --query "output[-1].content[0].text" -o tsv
 ```
 
 ## 更新
 
-指示文や OpenAPI 定義を変えたら、4 の該当ブロックを書き換えたうえで、1 の変数を設定し、2 の `ACCOUNT_ID=` と `PROJECT_ID=` の行を実行してから、4 を再実行します。エージェントは新しいバージョンになります。
+1 の変数と 2 の `ACCOUNT_ID=`・`PROJECT_ID=` の行を実行し、書き換えた 4 を再実行します。
 
 ## 削除
 
@@ -578,8 +569,8 @@ az rest --method post --url "$ENDPOINT/openai/v1/responses" --resource https://a
 az role assignment delete --assignee $PROJECT_MI --role "Reader" \
   --scope /providers/Microsoft.Management/managementGroups/$MG_ID
 az group delete -n $RG --yes
-# 論理削除された Foundry リソースを完全に消す
+# 論理削除されたリソースを完全に消す
 az cognitiveservices account purge -l $LOC -g $RG -n $ACCOUNT
 ```
 
-Cloud Shell を開き直した場合は、削除の前に 1 の変数と、2 の `ACCOUNT_ID=`、`PROJECT_ID=`、`PROJECT_MI=` の行を実行してください。
+Cloud Shell を開き直した場合は、先に 1 の変数と 2 の `ACCOUNT_ID=`・`PROJECT_ID=`・`PROJECT_MI=` の行を実行します。
