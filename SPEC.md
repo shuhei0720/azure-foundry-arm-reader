@@ -52,6 +52,7 @@ OpenAPI 定義は、エージェントが呼んでよい API の一覧と使い�
 | --- | --- | --- | --- |
 | queryResourceGraph | POST `/providers/Microsoft.ResourceGraph/resources` | 2024-04-01 | KQL によるテナント横断検索。リソースの一覧・件数・設定、サブスクリプション、リソースグループ、管理グループの階層、ポリシーと準拠状況、ロール割り当て、Advisor、Defender for Cloud、リソースの正常性、バックアップ、過去 14 日の変更履歴。1 回最大 1000 行、`$skipToken` で続きを取得 |
 | queryCost | POST `/subscriptions/{subscriptionId}/providers/Microsoft.CostManagement/query` | 2023-11-01 | 1 サブスクリプションのコスト集計。実績・償却、期間（今月または 1 年以内の任意期間）、粒度（合計・日別・月別）、グループ化（最大 2 つ）、フィルター（ディメンションかタグのどちらか 1 つ） |
+| queryCostManagementGroup | POST `/providers/Microsoft.Management/managementGroups/{managementGroupId}/providers/Microsoft.CostManagement/query` | 2023-11-01 | 管理グループ配下の全サブスクリプションのコストを 1 回で集計（EA のみ）。サブスクリプション別・サービス別・リソースグループ別のグループ化、サブスクリプションでの絞り込みができる。そのほかは queryCost と同じ |
 | listMetricDefinitions | GET `/{resourceId}/providers/Microsoft.Insights/metricDefinitions` | 2018-01-01 | リソースが対応するメトリック名の一覧 |
 | getMetrics | GET `/{resourceId}/providers/Microsoft.Insights/metrics` | 2023-10-01 | メトリックの値。平均・最小・最大・合計・件数を常にすべて取得する |
 | getActivityLog | GET `/subscriptions/{subscriptionId}/providers/Microsoft.Insights/eventtypes/management/values` | 2015-04-01 | アクティビティログ（過去 90 日、誰がいつ何をしたか）。取得する列は固定、1 回 50 件まで。14 日以内の変更は Resource Graph の resourcechanges で調べる |
@@ -62,7 +63,7 @@ OpenAPI 定義は、エージェントが呼んでよい API の一覧と使い�
 - 選べる値は候補（`enum`）に絞る（コストの期間・粒度・ディメンション名、メトリックの `interval` など）。
 - 汎用の GET は定義しない。管理グループの階層、ロール割り当て、ポリシー、Advisor などは Resource Graph で読む。
 - Resource Graph の KQL は、実在する列、対応する演算子、dynamic 型の変換、列名の付け方を `query` の説明に書く。
-- コストはサブスクリプション単位だけにする。管理グループ単位の集計は EA 契約以外ではエラーになるため定義しない。読み取り範囲全体の金額は、サブスクリプションごとに取得して合計する。作成から 2 日以内のサブスクリプション（Resource Graph の resourcecontainerchanges で判定）と、Cost Management が対応していないオファー（quotaId が Sponsored、AzureForStudents、DreamSpark、Default で始まるもの）は、呼ぶとエラーになるため、判定用の KQL を説明に書いて呼ぶ前に除外させ、金額を出せないと回答させる。
+- 複数のサブスクリプションや管理グループのコストは、queryCostManagementGroup で 1 回で取る。管理グループ単位の集計は EA（Enterprise Agreement）でしか使えず、それ以外ではエラーになるため、配下のサブスクリプションがすべて EA（quotaId が EnterpriseAgreement または MSDNDevTest で始まる）かを判定する KQL を説明に書き、EA のときだけ呼ばせる。EA 以外は、サブスクリプションごとに queryCost で取得して合計する。作成から 2 日以内のサブスクリプション（Resource Graph の resourcecontainerchanges で判定）と、Cost Management が対応していないオファー（quotaId が Sponsored、AzureForStudents、DreamSpark、Default で始まるもの）は、呼ぶとエラーになるため、判定用の KQL を説明に書いて呼ぶ前に除外させ、金額を出せないと回答させる。
 - queryCost には固定値の `ClientType` ヘッダーを付ける。付けないと、同じテナントでヘッダーを付けない他のクライアントと呼び出し回数の上限を共有し、429 になりやすい。
 - メトリック名は listMetricDefinitions で調べてから指定させる。
 
@@ -84,7 +85,7 @@ MCP ツール `microsoft_learn`（Microsoft Learn MCP Server）
 | 種類 | プロンプトエージェント |
 | モデル | gpt-6.1-terra（2026-10-26） |
 | 指示文 | README の手順 4 で作る `instructions.md`。`{{MANAGEMENT_GROUP_ID}}` は構築時に管理グループ ID（既定はテナント ID）に置換する |
-| ツール | OpenAPI ツール `azure_arm`（5 操作）、MCP ツール `microsoft_learn`（公式ドキュメントの検索・取得） |
+| ツール | OpenAPI ツール `azure_arm`（6 操作）、MCP ツール `microsoft_learn`（公式ドキュメントの検索・取得） |
 | 回答 | 質問と同じ言語。読み取ったデータに基づいて答える |
 
 指示文は短くし、例外的なルールは書かない。API の使い方は OpenAPI 定義（4 章）に書く。指示文のルールは次の 5 つ。
@@ -127,7 +128,7 @@ MCP ツール `microsoft_learn`（Microsoft Learn MCP Server）
 | Azure Policy（割り当て、定義、準拠状況、除外） | 読める |
 | Advisor、Defender for Cloud、リソースの正常性、バックアップ、ロール割り当て、過去 14 日の変更履歴 | 読める（Resource Graph） |
 | メトリック、アクティビティログ（過去 90 日） | 読める |
-| コスト | サブスクリプション単位で読める。読み取り範囲全体はサブスクリプションごとに取得して合計する（1 回の回答で 10 サブスクリプションまで） |
+| コスト | EA は管理グループ単位で、配下の全サブスクリプションを 1 回で読める。EA 以外はサブスクリプション単位で読み、範囲全体はサブスクリプションごとに取得して合計する（1 回の回答で 10 サブスクリプションまで） |
 | Resource Graph にない ARM の情報（予算、App Service の一部の設定など） | 読めない（汎用の GET を定義していない） |
 | Entra ID のユーザー・グループ | 読めない（Microsoft Graph が必要） |
 | データプレーン（Key Vault のシークレット、Storage の中身など） | 読めない |
@@ -137,9 +138,9 @@ MCP ツール `microsoft_learn`（Microsoft Learn MCP Server）
 | 事象 | 内容 | 対処 |
 | --- | --- | --- |
 | ツールのエラーで回答全体が失敗 | Foundry のエージェントは、ツールが 4xx/5xx を返すと回答全体を `tool_user_error` で打ち切る。モデルは再試行できない | 誤った呼び出しを OpenAPI 定義でできなくする（4 章）。それでも失敗したら聞き直す。自動で立て直すには API Management などを中継に置き、エラーを 200 で返す構成が必要（本構成では未採用） |
-| コスト集計の制限 | Cost Management は呼び出し回数の上限が厳しい（目安：同じスコープに 1 分 4 回、テナントで 1 分 20 回）。`ClientType` ヘッダーを付けないクライアントどうしで共有する上限もあり、すぐ 429 になる | 1 回の回答で同じサブスクリプションは 3 回、全体で 10 回まで（定義の説明に記載）にし、`ClientType` ヘッダーを付ける。続けて聞く場合は 1 分程度あける |
+| コスト集計の制限 | Cost Management は呼び出し回数の上限が厳しい（目安：同じスコープに 1 分 4 回、テナントで 1 分 20 回）。`ClientType` ヘッダーを付けないクライアントどうしで共有する上限もあり、すぐ 429 になる | EA は管理グループ単位でまとめて取る（1 回の回答で 5 回まで）。EA 以外は、1 回の回答で同じサブスクリプションは 3 回、全体で 10 回まで（定義の説明に記載）。どちらも `ClientType` ヘッダーを付ける。続けて聞く場合は 1 分程度あける |
 | Cost Management が対応していないサブスクリプション | 作成直後で Cost Management に反映される前のサブスクリプションや、対応していないオファーのサブスクリプションは、コストの取得がエラーになる | 作成から 2 日以内のサブスクリプションと対応していないオファーは、呼ぶ前に除外し、金額を出せないと回答する（定義の説明に記載）。2 日を過ぎても反映されていない場合は失敗する |
-| コスト集計の行数 | 1 回で取れるのは約 1000 行。サブスクリプション別×日別などは途中で切れる | 月別にする・グループを減らす・絞り込む（定義の説明に記載） |
+| コスト集計の行数 | 1 回で取れるのは約 1000 行。サブスクリプション別×日別などは途中で切れる | 月別にする・グループを減らす・絞り込む。管理グループ単位でリソースグループ別に集計するときは、先にコストの多いサブスクリプションを調べ、そのサブスクリプションに絞る（定義の説明に記載） |
 | モデルの 429 | 容量（トークン/分）不足。全体を調べる質問は 1 回で数万〜十数万トークンを使う | 容量を上げる |
 | 権限エラー（初回） | ロールの反映待ち（最大 10 分程度） | 待ってから再実行 |
 | MCP ツールのタイムアウト | MCP ツールの呼び出しは 100 秒でタイムアウトする | 通常のドキュメント検索では問題にならない |

@@ -143,7 +143,7 @@ cat > spec.json <<'EOF'
       "post": {
         "operationId": "queryCost",
         "summary": "Query the cost of one subscription (read-only)",
-        "description": "One subscription per call. Cost Management fails for subscriptions created in the last 2 days and for unsupported offers, so first list subscriptions with this Resource Graph query, call only those with costReady = true, and say the cost of the others is not available: resourcecontainers | where type =~ 'microsoft.resources/subscriptions' | project subscriptionId, subName=name, quotaId=tostring(properties.subscriptionPolicies.quotaId) | join kind=leftouter (resourcecontainerchanges | where tostring(properties.changeType) == 'Create' and tostring(properties.targetResourceType) == 'microsoft.resources/subscriptions' | project subscriptionId, createdAt=todatetime(properties.changeAttributes.timestamp)) on subscriptionId | extend costReady = (isnull(createdAt) or createdAt < ago(2d)) and not(quotaId matches regex '^(Sponsored|AzureForStudents|DreamSpark|Default)') | project subscriptionId, subName, costReady . Cost Management allows only 4 calls per minute per subscription and about 20 per tenant, so per answer call each subscription at most 3 times and at most 10 times in total. Compare periods in one call: a Custom timePeriod covering all of them with Daily or Monthly granularity. Rows = grouping combinations x time buckets; about 1000 rows come back at most.",
+        "description": "One subscription per call. For several subscriptions or a whole management group, use queryCostManagementGroup instead when it is allowed (one call covers every subscription). Cost Management fails for subscriptions created in the last 2 days and for unsupported offers, so first list subscriptions with this Resource Graph query, call only those with costReady = true, and say the cost of the others is not available: resourcecontainers | where type =~ 'microsoft.resources/subscriptions' | project subscriptionId, subName=name, quotaId=tostring(properties.subscriptionPolicies.quotaId) | join kind=leftouter (resourcecontainerchanges | where tostring(properties.changeType) == 'Create' and tostring(properties.targetResourceType) == 'microsoft.resources/subscriptions' | project subscriptionId, createdAt=todatetime(properties.changeAttributes.timestamp)) on subscriptionId | extend costReady = (isnull(createdAt) or createdAt < ago(2d)) and not(quotaId matches regex '^(Sponsored|AzureForStudents|DreamSpark|Default)') | project subscriptionId, subName, costReady . Cost Management allows only 4 calls per minute per subscription and about 20 per tenant, so per answer call each subscription at most 3 times and at most 10 times in total. Compare periods in one call: a Custom timePeriod covering all of them with Daily or Monthly granularity. Rows = grouping combinations x time buckets; about 1000 rows come back at most.",
         "parameters": [
           {
             "name": "subscriptionId",
@@ -300,6 +300,227 @@ cat > spec.json <<'EOF'
                                   "ServiceName",
                                   "MeterCategory",
                                   "ResourceId",
+                                  "ResourceType",
+                                  "ResourceLocation"
+                                ]
+                              },
+                              "operator": {
+                                "type": "string",
+                                "enum": [
+                                  "In"
+                                ]
+                              },
+                              "values": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          },
+                          "tags": {
+                            "type": "object",
+                            "required": [
+                              "name",
+                              "operator",
+                              "values"
+                            ],
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "description": "Tag key"
+                              },
+                              "operator": {
+                                "type": "string",
+                                "enum": [
+                                  "In"
+                                ]
+                              },
+                              "values": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Cost rows"
+          }
+        }
+      }
+    },
+    "/providers/Microsoft.Management/managementGroups/{managementGroupId}/providers/Microsoft.CostManagement/query?api-version=2023-11-01": {
+      "post": {
+        "operationId": "queryCostManagementGroup",
+        "summary": "Query the cost of all subscriptions under a management group in one call (read-only)",
+        "description": "Enterprise Agreement (EA) only; for other agreements it fails. Use it only when every subscription under the management group has a quotaId starting with EnterpriseAgreement or MSDNDevTest; check with this Resource Graph query (replace <MG_ID>): resourcecontainers | where type =~ 'microsoft.resources/subscriptions' | mv-expand mg = properties.managementGroupAncestorsChain | where tostring(mg.name) =~ '<MG_ID>' | summarize total = count(), ea = countif(tostring(properties.subscriptionPolicies.quotaId) startswith 'EnterpriseAgreement' or tostring(properties.subscriptionPolicies.quotaId) startswith 'MSDNDevTest') . Allowed only when ea == total; otherwise use queryCost per subscription. Group by SubscriptionName for per-subscription amounts, and by ServiceName or ResourceGroupName for breakdowns. To look inside specific subscriptions, filter by SubscriptionId. At most 5 calls per answer. Compare periods in one call: a Custom timePeriod covering all of them with Daily or Monthly granularity. Rows = grouping combinations x time buckets; about 1000 rows come back at most, so with many resource groups first find the top subscriptions and then filter by their SubscriptionId.",
+        "parameters": [
+          {
+            "name": "managementGroupId",
+            "in": "path",
+            "required": true,
+            "description": "Management group ID (the name, not the display name; look it up in Resource Graph: resourcecontainers | where type =~ 'microsoft.management/managementgroups' | project name, displayName=properties.displayName). The default scope is the tenant root, whose ID is the tenant ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ClientType",
+            "in": "header",
+            "required": true,
+            "description": "Fixed value",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "AzureArmReaderAgent"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "type",
+                  "timeframe",
+                  "dataset"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "ActualCost",
+                      "AmortizedCost"
+                    ]
+                  },
+                  "timeframe": {
+                    "type": "string",
+                    "enum": [
+                      "MonthToDate",
+                      "Custom"
+                    ]
+                  },
+                  "timePeriod": {
+                    "type": "object",
+                    "description": "Required when timeframe is Custom; omit otherwise. At most 1 year long",
+                    "required": [
+                      "from",
+                      "to"
+                    ],
+                    "properties": {
+                      "from": {
+                        "type": "string",
+                        "description": "e.g. 2026-11-01T00:00:00Z"
+                      },
+                      "to": {
+                        "type": "string",
+                        "description": "e.g. 2026-12-15T23:59:59Z"
+                      }
+                    }
+                  },
+                  "dataset": {
+                    "type": "object",
+                    "required": [
+                      "granularity",
+                      "aggregation"
+                    ],
+                    "properties": {
+                      "granularity": {
+                        "type": "string",
+                        "enum": [
+                          "None",
+                          "Daily",
+                          "Monthly"
+                        ]
+                      },
+                      "aggregation": {
+                        "type": "object",
+                        "required": [
+                          "totalCost"
+                        ],
+                        "properties": {
+                          "totalCost": {
+                            "type": "object",
+                            "required": [
+                              "name",
+                              "function"
+                            ],
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "enum": [
+                                  "PreTaxCost"
+                                ]
+                              },
+                              "function": {
+                                "type": "string",
+                                "enum": [
+                                  "Sum"
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "grouping": {
+                        "type": "array",
+                        "maxItems": 2,
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "type",
+                            "name"
+                          ],
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "Dimension",
+                                "TagKey"
+                              ]
+                            },
+                            "name": {
+                              "type": "string",
+                              "description": "For Dimension one of SubscriptionName, SubscriptionId, ResourceGroupName, ServiceName, MeterCategory, ResourceType, ResourceLocation. For TagKey the tag key, e.g. env"
+                            }
+                          }
+                        }
+                      },
+                      "filter": {
+                        "type": "object",
+                        "description": "Optional. Exactly one of dimensions or tags",
+                        "maxProperties": 1,
+                        "properties": {
+                          "dimensions": {
+                            "type": "object",
+                            "required": [
+                              "name",
+                              "operator",
+                              "values"
+                            ],
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "enum": [
+                                  "SubscriptionId",
+                                  "SubscriptionName",
+                                  "ResourceGroupName",
+                                  "ServiceName",
+                                  "MeterCategory",
                                   "ResourceType",
                                   "ResourceLocation"
                                 ]
