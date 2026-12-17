@@ -1,14 +1,14 @@
 # エージェントの更新（一時的なもの）
 
-Cloud Shell を開き直したあとに、ブロックをそのままコピーして実行します。
+Cloud Shell を開き直したあとに、`SUB` と `ACCOUNT` を書き換えて実行します。
 
 ## B（ARM MCP の構成）
 
 ```bash
-SUB="2a568b05-e16b-4751-9d6e-91dbf2108d60"
+SUB="<サブスクリプション名または ID>"
 RG="rg-arm-mcp"
 LOC="japaneast"
-ACCOUNT="armmcp-1797498120"
+ACCOUNT="<Foundry リソース名>"
 PROJECT="arm-mcp"
 AGENT="azure-arm-mcp-reader"
 MODEL="gpt-6.1-terra"
@@ -51,8 +51,6 @@ az rest --method post --url "$ENDPOINT/agents/$AGENT/versions?api-version=v1" \
 ```
 
 ## A（ルートの構成）
-
-`SUB` と `ACCOUNT` を書き換えて実行します。
 
 ```bash
 SUB="<サブスクリプション名または ID>"
