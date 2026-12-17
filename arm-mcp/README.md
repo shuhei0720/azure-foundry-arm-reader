@@ -131,7 +131,13 @@ az rest --method post --url "$ENDPOINT/openai/v1/responses" --resource https://a
 
 ## 更新
 
-1 の変数と 2 の `ACCOUNT_ID=`・`PROJECT_ID=` の行を実行し、書き換えた 4 を再実行します。
+Cloud Shell を開き直した場合（一時的な手順）は、`<Foundry リソース名>` を書き換えて実行します。
+
+```bash
+curl -sL https://raw.githubusercontent.com/shuhei0720/azure-foundry-arm-reader/main/update.sh | bash -s b <Foundry リソース名>
+```
+
+セッションが続いている場合は、4 を再実行します。
 
 ## 削除
 
