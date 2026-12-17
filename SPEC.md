@@ -63,8 +63,8 @@ OpenAPI 定義は、エージェントが呼んでよい API の一覧と使い�
 - 選べる値は候補（`enum`）に絞る（コストの期間・粒度・ディメンション名、メトリックの `interval` など）。
 - 汎用の GET は定義しない。管理グループの階層、ロール割り当て、ポリシー、Advisor などは Resource Graph で読む。
 - Resource Graph の KQL は、実在する列、対応する演算子、dynamic 型の変換、列名の付け方を `query` の説明に書く。
-- 複数のサブスクリプションや管理グループのコストは、queryCostManagementGroup で 1 回で取る。管理グループ単位の集計は EA（Enterprise Agreement）でしか使えず、それ以外ではエラーになるため、配下のサブスクリプションがすべて EA（quotaId が EnterpriseAgreement または MSDNDevTest で始まる）かを判定する KQL を説明に書き、EA のときだけ呼ばせる。EA 以外は、サブスクリプションごとに queryCost で取得して合計する。作成から 2 日以内のサブスクリプション（Resource Graph の resourcecontainerchanges で判定）と、Cost Management が対応していないオファー（quotaId が Sponsored、AzureForStudents、DreamSpark、Default で始まるもの）は、呼ぶとエラーになるため、判定用の KQL を説明に書いて呼ぶ前に除外させ、金額を出せないと回答させる。
-- queryCost には固定値の `ClientType` ヘッダーを付ける。付けないと、同じテナントでヘッダーを付けない他のクライアントと呼び出し回数の上限を共有し、429 になりやすい。
+- 複数のサブスクリプションや管理グループのコストは、queryCostManagementGroup で 1 回で取る。管理グループ単位の集計は EA（Enterprise Agreement）でしか使えず、それ以外ではエラーになるため、配下に EA のサブスクリプション（quotaId が EnterpriseAgreement または MSDNDevTest で始まる）があるかを判定する KQL を説明に書き、あるときだけ呼ばせる（結果は EA のサブスクリプション分）。EA がない場合は、サブスクリプションごとに queryCost で取得して合計する。作成から 2 日以内のサブスクリプション（Resource Graph の resourcecontainerchanges で判定）と、Cost Management が対応していないオファー（quotaId が Sponsored、AzureForStudents、DreamSpark、Default で始まるもの）は、呼ぶとエラーになるため、判定用の KQL を説明に書いて呼ぶ前に除外させ、金額を出せないと回答させる。
+- queryCost と queryCostManagementGroup には固定値の `ClientType` ヘッダーを付ける。付けないと、同じテナントでヘッダーを付けない他のクライアントと呼び出し回数の上限を共有し、429 になりやすい。
 - メトリック名は listMetricDefinitions で調べてから指定させる。
 
 `resourceId` は先頭のスラッシュなしで渡す（URL エンコードしない設定）。

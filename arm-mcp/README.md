@@ -75,7 +75,7 @@ ENDPOINT="https://$ACCOUNT.services.ai.azure.com/api/projects/$PROJECT"
 jq -n --arg model "$MODEL" --arg mg "$MG_ID" '{
   definition: {
     kind: "prompt", model: $model,
-    instructions: ("arm_mcp ツールで Azure を読み取って答えてください。読み取り範囲は管理グループ " + $mg + " 配下の全サブスクリプションです。名前はツールで ID を調べてから使ってください。先月との比較は、今月の昨日までと先月の同じ日付までで比べてください。読み取り以外の操作は行わず、読み取り専用だと伝えてください。アドバイスやベストプラクティスを求められたら、microsoft_learn で公式ドキュメントを調べ、実際の構成と照らし合わせて答え、参照した URL を示してください。"),
+    instructions: ("arm_mcp ツールで Azure を読み取って答えてください。読み取り範囲は管理グループ " + $mg + " 配下の全サブスクリプションです。名前はツールで ID を調べてから使ってください。複数のサブスクリプションのコストは、サブスクリプションごとではなく管理グループ単位でまとめて取得してください。先月との比較は、今月の昨日までと先月の同じ日付までで比べてください。読み取り以外の操作は行わず、読み取り専用だと伝えてください。アドバイスやベストプラクティスを求められたら、microsoft_learn で公式ドキュメントを調べ、実際の構成と照らし合わせて答え、参照した URL を示してください。"),
     tools: [{
       type: "mcp", server_label: "arm_mcp", server_url: "https://mcp.management.azure.com",
       project_connection_id: "arm-mcp", require_approval: "never",
