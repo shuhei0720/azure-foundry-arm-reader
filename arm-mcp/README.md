@@ -32,12 +32,6 @@ MG_ID=$(az account show --query tenantId -o tsv)
 
 Cloud Shell を閉じると変数は消えます。続きから実行する場合は、`ACCOUNT` に作成済みのリソース名を入れて、このブロックをもう一度実行してください。
 
-モデルの空き枠を確認し、`CAPACITY` を空き（limit − used）以下にします。
-
-```bash
-az cognitiveservices usage list -l $LOC --query "[?name.value=='OpenAI.GlobalStandard.$MODEL'].{used:currentValue,limit:limit}" -o table
-```
-
 ### 2. Foundry リソース・プロジェクト・モデルを作る
 
 ```bash
