@@ -1,8 +1,6 @@
 # ARM MCP サーバーで Azure テナントを読み取る
 
-Microsoft Foundry のエージェントが、Microsoft の ARM MCP サーバー（`https://mcp.management.azure.com`、プレビュー）を使い、テナント全体の Azure を閲覧権限（Reader）で読んで、自然言語で答えます。ルートの README の構成（OpenAPI ツール）とは別の構成で、この手順だけで構築できます。
-
-ARM MCP への認証は、Foundry プロジェクトのマネージド ID で行います。Entra 側の作業（アプリ登録、サービスプリンシパルの作成、同意）は不要です。
+Microsoft Foundry のエージェントが、Microsoft の ARM MCP サーバー（`https://mcp.management.azure.com`、プレビュー）を使い、テナント全体の Azure を閲覧権限（Reader）で読んで、自然言語で答えます。ARM MCP への認証はプロジェクトのマネージド ID で行うため、Entra 側の作業は不要です。
 
 ## 構築手順
 
@@ -59,16 +57,10 @@ az cognitiveservices account deployment create -n $ACCOUNT -g $RG \
 # エージェントの作成・実行に必要
 az role assignment create --assignee "$(az ad signed-in-user show --query id -o tsv)" \
   --role "Foundry User" --scope $ACCOUNT_ID -o none
-# Microsoft の推奨構成
-az role assignment create --assignee-object-id $PROJECT_MI --assignee-principal-type ServicePrincipal \
-  --role "Foundry User" --scope $ACCOUNT_ID -o none
-
 # テナント全体の読み取り権限。ARM MCP はこの権限で ARM を呼ぶので、書き込みは Azure が拒否する
 az role assignment create --assignee-object-id $PROJECT_MI --assignee-principal-type ServicePrincipal \
   --role "Reader" --scope /providers/Microsoft.Management/managementGroups/$MG_ID -o none
 ```
-
-`Foundry User` が見つからないと言われた場合は、`Azure AI User`（旧名）に読み替えてください。
 
 ### 4. ARM MCP 用の接続とエージェントを作る
 
@@ -104,15 +96,7 @@ az rest --method post --url "$ENDPOINT/agents/$AGENT/versions?api-version=v1" \
 
 接続を作ってから約 2 分は、エージェントがツールを使えず `tool_server_error` になります。2 分以上たってから試してください。
 
-Foundry ポータル（[ai.azure.com](https://ai.azure.com)）でプロジェクト `arm-mcp` のエージェント `azure-arm-mcp-reader` を開き、プレイグラウンドで質問します。質問の例は「質問の例」を参照してください。
-
-CLI で試す場合:
-
-```bash
-az rest --method post --url "$ENDPOINT/openai/v1/responses" --resource https://ai.azure.com \
-  --body "{\"input\":\"サブスクリプションの数と名前を教えて\",\"agent_reference\":{\"type\":\"agent_reference\",\"name\":\"$AGENT\"}}" \
-  --query "output[-1].content[0].text" -o tsv
-```
+Foundry ポータル（[ai.azure.com](https://ai.azure.com)）でプロジェクト `arm-mcp` のエージェント `azure-arm-mcp-reader` を開き、プレイグラウンドで質問します。
 
 ## 更新
 
