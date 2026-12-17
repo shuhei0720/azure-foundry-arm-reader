@@ -84,7 +84,7 @@ az rest --method put --url "https://management.azure.com$PROJECT_ID/connections/
 
 ## 利用者の好み（作業時の注意）
 
-- 利用者は日本語（関西弁）で、Windows の Azure Cloud Shell で作業する。チャットに貼ったコマンドはコピペできないため、実行してほしいものはリポジトリに push する。
+- 利用者は日本語で、Windows の Azure Cloud Shell で作業する。返答は標準語で、普通の口調にする（関西弁にしない）。チャットに貼ったコマンドはコピペできないため、実行してほしいものはリポジトリに push する。
 - ドキュメントは Confluence にコピーする。リポジトリのファイルを参照する手順（curl で raw を取るなど）や Mermaid 図は使わない。
 - コメントは、コードを見て分からないところだけに付ける。
 - 仕様書は仕様だけにする。検証結果や経緯は書かない。
