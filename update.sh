@@ -15,9 +15,11 @@ ACC="$2"; P_OVR="$PROJECT"; A_OVR="$AGENT"
 # Foundry リソースのサブスクリプション・リソースグループ・リージョンを探す
 FOUND=$(az rest --method post --url "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2024-04-01" \
   --body "{\"query\":\"resources | where type =~ 'microsoft.cognitiveservices/accounts' and name =~ '$ACC' | project subscriptionId, resourceGroup, location\"}" \
-  --query "data[0].[subscriptionId,resourceGroup,location]" -o tsv)
-[ -n "$FOUND" ] || { echo "Foundry リソース $ACC が見つかりません"; exit 1; }
-read -r F_SUB F_RG F_LOC <<< "$FOUND"
+  --query "data[0]" -o json)
+F_SUB=$(echo "$FOUND" | jq -r '.subscriptionId // empty')
+F_RG=$(echo "$FOUND" | jq -r '.resourceGroup // empty')
+F_LOC=$(echo "$FOUND" | jq -r '.location // empty')
+[ -n "$F_RG" ] || { echo "Foundry リソース $ACC が見つかりません"; exit 1; }
 echo "対象: $ACC（サブスクリプション $F_SUB、リソースグループ $F_RG）"
 
 WORK=~/arm-reader-update-$1
