@@ -1,6 +1,6 @@
 # ARM MCP サーバーで Azure テナントを読み取る
 
-Microsoft Foundry のエージェントが、Microsoft の ARM MCP サーバー（`https://mcp.management.azure.com`、プレビュー）を使い、テナント全体の Azure を閲覧権限（Reader）で読んで、自然言語で答えます。ARM MCP への認証はプロジェクトのマネージド ID で行うため、Entra 側の作業は不要です。
+Microsoft Foundry のエージェントが、Microsoft の ARM MCP サーバー（`https://mcp.management.azure.com`、プレビュー）を使い、テナント全体の Azure を閲覧権限（Reader）で読んで、自然言語で答えます。
 
 ## 構築手順
 
