@@ -132,7 +132,6 @@ echo "チャット ID: ${CHAT_ID:-見つかりません}"
 CONVERSATION_ID=$(az rest --method post --url "$ENDPOINT/openai/v1/conversations" --resource https://ai.azure.com --body '{}' --query id -o tsv)
 AUTH='{"type": "ManagedServiceIdentity", "audience": "https://ai.azure.com"}'
 TEAMS_HOST='{"connection": {"name": "@parameters('"'\$connections'"')['"'teams'"']['"'connectionId'"']"}}'
-POST_PATH="/beta/teams/conversation/message/poster/Flow%20bot/location/Group%20chat"
 
 cat > logicapp.json <<EOF
 {
@@ -165,98 +164,60 @@ cat > logicapp.json <<EOF
             "body": {"recipient": "$CHAT_ID"}
           }
         },
-        "Question": {
-          "type": "Compose", "runAfter": {"Message": ["Succeeded"]},
-          "inputs": "@trim(coalesce(body('Message')?['body']?['plainTextContent'], body('Message')?['body']?['content'], ''))"
-        },
         "If_person": {
-          "type": "If", "runAfter": {"Question": ["Succeeded"]},
+          "type": "If", "runAfter": {"Message": ["Succeeded"]},
           "expression": {"and": [
             {"not": {"equals": ["@coalesce(body('Message')?['from']?['user']?['id'], '')", ""]}},
-            {"equals": ["@coalesce(body('Message')?['from']?['application']?['id'], '')", ""]},
-            {"not": {"equals": ["@outputs('Question')", ""]}}
+            {"equals": ["@coalesce(body('Message')?['from']?['application']?['id'], '')", ""]}
           ]},
           "actions": {
-            "Working": {
-              "type": "ApiConnection",
-              "inputs": {
-                "host": $TEAMS_HOST, "method": "post", "path": "$POST_PATH",
-                "body": {"recipient": "$CHAT_ID", "messageBody": "<p>調べています。数分かかることがあります。</p>"}
-              }
-            },
             "History": {
-              "type": "Http", "runAfter": {"Working": ["Succeeded", "Failed", "TimedOut"]},
+              "type": "Http",
               "inputs": {"method": "GET", "uri": "$ENDPOINT/openai/v1/conversations/$CONVERSATION_ID/items?limit=20&order=desc", "authentication": $AUTH}
             },
-            "Recent": {
-              "type": "Select", "runAfter": {"History": ["Succeeded"]},
-              "inputs": {"from": "@body('History')?['data']", "select": {"role": "@item()?['role']", "text": "@take(coalesce(item()?['content']?[0]?['text'], ''), 3000)"}}
-            },
-            "Attempt": {
-              "type": "Until", "runAfter": {"Recent": ["Succeeded", "Failed", "Skipped"]},
-              "expression": "@equals(body('Get')?['status'], 'completed')",
-              "limit": {"count": 3, "timeout": "PT3H"},
-              "actions": {
-                "Backoff": {
-                  "type": "Wait",
-                  "inputs": {"interval": {"count": "@if(equals(iterationIndexes('Attempt'), 0), 1, 60)", "unit": "Second"}}
-                },
-                "Start": {
-                  "type": "Http", "runAfter": {"Backoff": ["Succeeded"]},
-                  "inputs": {
-                    "method": "POST", "uri": "$ENDPOINT/openai/v1/responses", "authentication": $AUTH,
-                    "body": {
-                      "agent_reference": {"type": "agent_reference", "name": "$AGENT"}, "background": true,
-                      "input": "今日：@{convertFromUtc(utcNow(), 'Tokyo Standard Time', 'yyyy-MM-dd')}\n\n直近の会話（新しい順）：@{coalesce(body('Recent'), 'なし')}\n\n質問：@{outputs('Question')}\n\n回答の形式：Teams に投稿する HTML。タグは p、b、br、ul、ol、li、table、tr、th、td、a、code だけを使い、コードブロックで囲まない。長い表も省略せず、50 行ごとに表を分けて、間に <hr> を入れる。"
-                    }
-                  }
-                },
-                "Until_done": {
-                  "type": "Until", "runAfter": {"Start": ["Succeeded"]},
-                  "expression": "@not(contains(createArray('queued', 'in_progress'), body('Get')?['status']))",
-                  "limit": {"count": 360, "timeout": "PT1H"},
-                  "actions": {
-                    "Delay": {"type": "Wait", "inputs": {"interval": {"count": 10, "unit": "Second"}}},
-                    "Get": {
-                      "type": "Http", "runAfter": {"Delay": ["Succeeded"]},
-                      "inputs": {"method": "GET", "uri": "$ENDPOINT/openai/v1/responses/@{body('Start')['id']}", "authentication": $AUTH}
-                    }
-                  }
+            "Start": {
+              "type": "Http", "runAfter": {"History": ["Succeeded"]},
+              "inputs": {
+                "method": "POST", "uri": "$ENDPOINT/openai/v1/responses", "authentication": $AUTH,
+                "body": {
+                  "agent_reference": {"type": "agent_reference", "name": "$AGENT"}, "background": true,
+                  "input": "今日：@{convertFromUtc(utcNow(), 'Tokyo Standard Time', 'yyyy-MM-dd')}\n\n直近の会話（新しい順）：@{take(string(body('History')?['data']), 30000)}\n\n質問：@{body('Message')?['body']?['content']}\n\n回答の形式：Teams に投稿する HTML。タグは p、b、br、ul、ol、li、table、tr、th、td、a、code だけを使い、コードブロックで囲まない。長い表も省略せず、50 行ごとに表を分けて、間に <hr> を入れる。"
                 }
               }
             },
-            "Answer": {
-              "type": "Compose", "runAfter": {"Attempt": ["Succeeded", "Failed", "TimedOut"]},
-              "inputs": "@if(equals(body('Get')?['status'], 'completed'), last(body('Get')?['output'])?['content']?[0]?['text'], concat('<p>調べられませんでした。時間をおいて、もう一度質問してください。</p><p>', coalesce(body('Get')?['error']?['message'], body('Start')?['error']?['message'], ''), '</p>'))"
+            "Until_done": {
+              "type": "Until", "runAfter": {"Start": ["Succeeded"]},
+              "expression": "@not(contains(createArray('queued', 'in_progress'), body('Get')?['status']))",
+              "limit": {"count": 360, "timeout": "PT1H"},
+              "actions": {
+                "Delay": {"type": "Wait", "inputs": {"interval": {"count": 10, "unit": "Second"}}},
+                "Get": {
+                  "type": "Http", "runAfter": {"Delay": ["Succeeded"]},
+                  "inputs": {"method": "GET", "uri": "$ENDPOINT/openai/v1/responses/@{body('Start')['id']}", "authentication": $AUTH}
+                }
+              }
             },
             "Reply": {
-              "type": "Foreach", "runAfter": {"Answer": ["Succeeded"]},
-              "foreach": "@split(concat('<p><b>', body('Message')?['from']?['user']?['displayName'], ' さんの質問：', replace(replace(outputs('Question'), '&', '&amp;'), '<', '&lt;'), '</b></p>', outputs('Answer')), '<hr>')",
+              "type": "Foreach", "runAfter": {"Until_done": ["Succeeded", "Failed", "TimedOut", "Skipped"]},
+              "foreach": "@split(if(equals(body('Get')?['status'], 'completed'), last(body('Get')?['output'])?['content']?[0]?['text'], concat('<p>調べられませんでした。時間をおいて、もう一度質問してください。</p><p>', coalesce(body('Get')?['error']?['message'], ''), '</p>')), '<hr>')",
               "runtimeConfiguration": {"concurrency": {"repetitions": 1}},
               "actions": {
                 "Post": {
                   "type": "ApiConnection",
                   "inputs": {
-                    "host": $TEAMS_HOST, "method": "post", "path": "$POST_PATH",
-                    "body": {"recipient": "$CHAT_ID", "messageBody": "@{item()}"}
+                    "host": $TEAMS_HOST, "method": "post", "path": "/beta/teams/conversation/message/poster/Flow%20bot/location/Group%20chat",
+                    "body": {"recipient": "$CHAT_ID", "messageBody": "<p><b>@{body('Message')?['from']?['user']?['displayName']} さんへの回答</b></p>@{item()}"}
                   }
                 }
               }
             },
-            "Reply_failed": {
-              "type": "ApiConnection", "runAfter": {"Reply": ["Failed", "TimedOut"]},
-              "inputs": {
-                "host": $TEAMS_HOST, "method": "post", "path": "$POST_PATH",
-                "body": {"recipient": "$CHAT_ID", "messageBody": "<p>回答の一部を投稿できませんでした。範囲を絞って質問してください。</p>"}
-              }
-            },
             "Save": {
-              "type": "Http", "runAfter": {"Answer": ["Succeeded"]},
+              "type": "Http", "runAfter": {"Reply": ["Succeeded"]},
               "inputs": {
                 "method": "POST", "uri": "$ENDPOINT/openai/v1/conversations/$CONVERSATION_ID/items", "authentication": $AUTH,
                 "body": {"items": [
-                  {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "@{outputs('Question')}"}]},
-                  {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "@{outputs('Answer')}"}]}
+                  {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "@{body('Message')?['body']?['content']}"}]},
+                  {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "@{last(body('Get')?['output'])?['content']?[0]?['text']}"}]}
                 ]}
               }
             }
