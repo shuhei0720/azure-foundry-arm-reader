@@ -150,7 +150,7 @@ cat > logicapp.json <<EOF
         "else": {"actions": {
           "History": {
             "type": "Http",
-            "inputs": {"method": "GET", "uri": "$ENDPOINT/openai/v1/conversations/@{triggerBody()?['conversation_id']}/items?limit=6&order=desc", "authentication": $AUTH}
+            "inputs": {"method": "GET", "uri": "$ENDPOINT/openai/v1/conversations/@{triggerBody()?['conversation_id']}/items?limit=20&order=desc", "authentication": $AUTH}
           },
           "Recent": {
             "type": "Select", "runAfter": {"History": ["Succeeded"]},
