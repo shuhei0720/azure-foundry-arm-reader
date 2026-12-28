@@ -7,7 +7,7 @@ Logic App が HTTP で質問を受け取り、Microsoft Foundry のプロンプ�
 | 項目 | 内容 |
 | --- | --- |
 | 目的 | Azure 環境の状況を自然言語で問い合わせ、要約・推奨アクションを得る |
-| 呼び出し元 | Power Automate など、HTTP を呼べるもの |
+| 呼び出し元 | Teams のグループチャット、Power Automate など HTTP を呼べるもの |
 | 読み取り範囲 | 管理グループ配下のすべてのサブスクリプション（既定はテナントルート管理グループ＝テナント全体） |
 | 権限 | Reader のみ（読み取り専用） |
 | 認証 | 呼び出し元から Logic App は URL に含まれる署名。Logic App から先はマネージド ID。アプリ登録は不要 |
@@ -22,7 +22,9 @@ Logic App が HTTP で質問を受け取り、Microsoft Foundry のプロンプ�
 | プロジェクト | `arm-mcp` | Microsoft.CognitiveServices/accounts/projects（システム割り当てマネージド ID） |
 | モデルデプロイ | `gpt-6.1-terra` | エージェント用。Global Standard、容量は既定 3000（300 万トークン/分）。サブスクリプションの空き枠以下にする |
 | モデルデプロイ | `gpt-6-luna` | 振り分けとまとめ用。Global Standard、容量は既定 250 |
-| Logic App | `azure-arm-mcp-reader` | Microsoft.Logic/workflows（従量課金、システム割り当てマネージド ID） |
+| Logic App | `azure-arm-mcp-reader` | 質問に答える本体。Microsoft.Logic/workflows（従量課金、システム割り当てマネージド ID） |
+| Logic App | `azure-arm-mcp-reader-teams` | Teams のグループチャットと本体をつなぐ。Microsoft.Logic/workflows（従量課金） |
+| API 接続 | `teams` | Microsoft Teams コネクタ（標準）。グループチャットのメンバーのアカウントでサインインする |
 | 接続 | `arm-mcp` | カテゴリ RemoteTool、認証 ProjectManagedIdentity、対象 `https://mcp.management.azure.com`、Audience `api://22bfbae3-f4e7-485f-be43-8cee15065084` |
 | エージェント | `azure-arm-mcp-reader` | プロンプトエージェント |
 | MCP ツール | `arm_mcp` | ARM MCP サーバー（`https://mcp.management.azure.com`、接続 `arm-mcp` で認証） |
@@ -157,7 +159,24 @@ Logic App の URL に POST する。
 
 最初に 202 と `Location` ヘッダーを返す。呼び出し元は、その URL を 202 以外が返るまで GET する。Power Automate の HTTP アクションは、これを自動で行う（「非同期パターン」が既定で有効）。Power Automate の HTTP アクションにはプレミアムのライセンスが必要。
 
-エージェントだけを確かめるときは、Foundry ポータルのプレイグラウンドで質問する。
+### Teams のグループチャット
+
+| 順番 | 処理 | コネクタの操作 |
+| --- | --- | --- |
+| 1 | 投稿を受け取る | When a new message is added to a chat or channel |
+| 2 | 本文と投稿者を取得する。ボットの投稿と空の投稿は無視する | Get message details |
+| 3 | 「調べています」と投稿する | Post message in a chat or channel（Flow bot、Group chat） |
+| 4 | 本体を `format` = `html` で呼ぶ | なし（Logic App の呼び出し） |
+| 5 | 質問と回答を投稿する | Post message in a chat or channel（Flow bot、Group chat） |
+
+- グループチャット 1 つを 1 つの会話として扱う。README の手順 6 の最後のブロックを再実行すると、新しい会話になる。
+- チャットのすべての投稿を質問として扱うため、質問専用のグループチャットを使う。
+- チャットのメンバーは全員、テナントの情報を質問できる。
+- 投稿には Teams 管理センターで Workflows アプリの許可が必要。
+
+### エージェントだけを確かめるとき
+
+Foundry ポータルのプレイグラウンドで質問する。
 
 ## 9. 読める範囲
 
@@ -189,6 +208,8 @@ Logic App の URL に POST する。
 | 権限エラー（初回） | ロールの反映待ち（最大 10 分程度） | 待ってから再実行 |
 | MCP ツールのタイムアウト | MCP ツールの呼び出しは 100 秒でタイムアウトする | 通常の質問では問題にならない |
 | Logic App の時間制限 | 従量課金の Logic App は、HTTP の要求を 2 分で打ち切る | エージェントをバックグラウンドで実行し、応答は非同期（202）にする |
+| Teams のメッセージの上限 | 1 件あたり約 28 KB | HTML への変換で、8000 文字を超えそうな回答は結論と上位の項目に絞る |
+| Teams 接続の期限切れ | サインインしたアカウントのパスワード変更や無効化で、Teams への接続が切れる | Azure ポータルで API 接続 `teams` を承認し直す |
 | Logic App の実行履歴 | 質問と回答が実行履歴に残り、Logic App を閲覧できる人に見える | Logic App の閲覧権限を必要な人に絞る |
 
 ## 11. 費用
@@ -200,12 +221,13 @@ Logic App の URL に POST する。
 | ARM・Resource Graph・Cost Management の API | なし |
 | Microsoft Learn MCP Server | なし |
 | Logic App | 実行したアクションの数に応じた従量課金。分けた数と待ち時間が増えるほど、アクションの数が増える |
+| Teams コネクタ | 標準コネクタの従量課金。1 つの質問で 3 回ほど呼ぶ |
 
 ## 12. 運用
 
 | 作業 | 方法 |
 | --- | --- |
-| 構築 | README の構築手順 1〜5 |
+| 構築 | README の構築手順 1〜5。Teams につなぐときは 6 も実行 |
 | 指示文・ツールの変更 | README の手順 1 を実行し、手順 4 のブロックを書き換えて実行（エージェントの新しいバージョンが作られる） |
 | 振り分け・まとめの変更 | README の手順 1 を実行し、手順 5 のブロックを書き換えて実行 |
 | モデルの変更 | 新しいモデルをデプロイし、`MODEL` を変えて README の手順 4、`ROUTER_MODEL` を変えて手順 5 を実行 |

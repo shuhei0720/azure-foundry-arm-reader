@@ -1,6 +1,6 @@
 # ARM MCP サーバーで Azure テナントを読み取る
 
-Logic App が質問を受け取り、必要に応じて管理グループや話題ごとに分け、Foundry のエージェントに同時に調べさせて、1つの回答にまとめます。エージェントは ARM MCP サーバーでテナント全体の Azure を読み取り、Microsoft Learn の公式ドキュメントも参照します。Power Automate などから HTTP で呼び出せます。
+Logic App が質問を受け取り、必要に応じて管理グループや話題ごとに分け、Foundry のエージェントに同時に調べさせて、1つの回答にまとめます。エージェントは ARM MCP サーバーでテナント全体の Azure を読み取り、Microsoft Learn の公式ドキュメントも参照します。Teams のグループチャットで質問でき、Power Automate などから HTTP でも呼び出せます。
 
 ## 構築手順
 
@@ -313,9 +313,119 @@ LOGIC_APP_URL=$(az rest --method post --url "https://management.azure.com$LOGIC_
 echo "$LOGIC_APP_URL"
 ```
 
-### 6. 試す
+### 6. Teams のグループチャットにつなぐ
+
+Teams で、質問用のグループチャットを作って名前を付けます。チャットのメンバーは全員、テナントの情報を質問できます。
+
+Teams への接続を作ります。
+
+```bash
+TEAMS_ID="$RG_ID/providers/Microsoft.Web/connections/teams"
+az rest --method put --url "https://management.azure.com$TEAMS_ID?api-version=2016-06-01" \
+  --body "{\"location\":\"$LOC\",\"properties\":{\"displayName\":\"teams\",\"api\":{\"id\":\"${RG_ID%/resourceGroups/*}/providers/Microsoft.Web/locations/$LOC/managedApis/teams\"}}}" -o none
+```
+
+Azure ポータルでリソースグループの `teams` を開き、「API 接続の編集」→「承認する」で、グループチャットのメンバーのアカウントでサインインして「保存」を押します。
+
+`CHAT_NAME` をグループチャットの名前にして実行します。
+
+```bash
+CHAT_NAME="<グループチャットの名前>"
+TEAMS_ID="$RG_ID/providers/Microsoft.Web/connections/teams"
+CHAT_ID=$(az rest --method post --url "https://management.azure.com$TEAMS_ID/dynamicInvoke?api-version=2016-06-01" \
+  --body '{"request":{"method":"get","path":"/flowbot/actions/listchats/chattypes/group/topic/isDefined/expandmembers/false"}}' \
+  | jq -r --arg name "$CHAT_NAME" '[.response.body.value[]? | select(.topic == $name) | .id][0] // empty')
+echo "チャット ID: ${CHAT_ID:-見つかりません}"
+```
+
+チャット ID が表示されたら、続けて実行します。
+
+```bash
+# グループチャット全体を1つの会話として扱う
+CONVERSATION_ID=$(az rest --method post --url "$ENDPOINT/openai/v1/conversations" --resource https://ai.azure.com --body '{}' --query id -o tsv)
+TEAMS_HOST='{"connection": {"name": "@parameters('"'\$connections'"')['"'teams'"']['"'connectionId'"']"}}'
+
+cat > teams.json <<EOF
+{
+  "location": "$LOC",
+  "properties": {
+    "parameters": {"\$connections": {"value": {"teams": {
+      "connectionId": "$TEAMS_ID", "connectionName": "teams",
+      "id": "${RG_ID%/resourceGroups/*}/providers/Microsoft.Web/locations/$LOC/managedApis/teams"
+    }}}},
+    "definition": {
+      "\$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {"\$connections": {"type": "Object", "defaultValue": {}}},
+      "triggers": {
+        "New_message": {
+          "type": "ApiConnectionWebhook", "splitOn": "@triggerBody()?['value']",
+          "inputs": {
+            "host": $TEAMS_HOST, "path": "/beta/subscriptions/newmessagetrigger/threadType/groupchat",
+            "body": {"notificationUrl": "@{listCallbackUrl()}", "chats": ["$CHAT_ID"]}
+          }
+        }
+      },
+      "actions": {
+        "Message": {
+          "type": "ApiConnection",
+          "inputs": {
+            "host": $TEAMS_HOST, "method": "post",
+            "path": "/beta/teams/messages/@{encodeURIComponent(triggerBody()?['messageId'])}/messageType/groupchat",
+            "body": {"recipient": "$CHAT_ID"}
+          }
+        },
+        "Question": {
+          "type": "Compose", "runAfter": {"Message": ["Succeeded"]},
+          "inputs": "@trim(coalesce(body('Message')?['body']?['plainTextContent'], body('Message')?['body']?['content'], ''))"
+        },
+        "If_person": {
+          "type": "If", "runAfter": {"Question": ["Succeeded"]},
+          "expression": {"and": [
+            {"not": {"equals": ["@coalesce(body('Message')?['from']?['user']?['id'], '')", ""]}},
+            {"equals": ["@coalesce(body('Message')?['from']?['application']?['id'], '')", ""]},
+            {"not": {"equals": ["@outputs('Question')", ""]}}
+          ]},
+          "actions": {
+            "Working": {
+              "type": "ApiConnection",
+              "inputs": {
+                "host": $TEAMS_HOST, "method": "post", "path": "/beta/teams/conversation/message/poster/Flow%20bot/location/Group%20chat",
+                "body": {"recipient": "$CHAT_ID", "messageBody": "<p>調べています。数分かかることがあります。</p>"}
+              }
+            },
+            "Ask": {
+              "type": "Workflow", "runAfter": {"Working": ["Succeeded", "Failed", "TimedOut"]},
+              "inputs": {
+                "host": {"triggerName": "manual", "workflow": {"id": "$LOGIC_APP_ID"}},
+                "body": {"question": "@{outputs('Question')}", "conversation_id": "$CONVERSATION_ID", "format": "html"}
+              }
+            },
+            "Reply": {
+              "type": "ApiConnection", "runAfter": {"Ask": ["Succeeded", "Failed", "TimedOut"]},
+              "inputs": {
+                "host": $TEAMS_HOST, "method": "post", "path": "/beta/teams/conversation/message/poster/Flow%20bot/location/Group%20chat",
+                "body": {
+                  "recipient": "$CHAT_ID",
+                  "messageBody": "<p><b>@{body('Message')?['from']?['user']?['displayName']} さんの質問：@{replace(replace(outputs('Question'), '&', '&amp;'), '<', '&lt;')}</b></p>@{coalesce(body('Ask')?['answer'], '<p>調べられませんでした。時間をおいて、もう一度質問してください。</p>')}"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+EOF
+az rest --method put --url "https://management.azure.com$LOGIC_APP_ID-teams?api-version=2019-05-01" --body @teams.json -o none
+```
+
+### 7. 試す
 
 権限が反映されるまで、数分は失敗することがあります。
+
+Teams のグループチャットに質問を投稿すると、同じチャットに回答が投稿されます。続けて質問できます。
 
 Power Automate では「HTTP」アクションを次のように設定します。
 
@@ -362,7 +472,7 @@ jq -r '.answer // .' answer.json
 
 ## 更新
 
-1 を実行し、エージェントは 4、Logic App は 5 を書き換えて再実行します。
+1 を実行し、エージェントは 4、Logic App は 5、Teams との連携は 6 を書き換えて再実行します。
 
 ## 削除
 
