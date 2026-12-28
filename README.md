@@ -119,10 +119,12 @@ Azure ポータルでリソースグループの `teams` を開き、「API 接�
 
 ```bash
 CHAT_NAME="<グループチャットの名前>"
-CHAT_ID=$(az rest --method post --url "https://management.azure.com$TEAMS_ID/dynamicInvoke?api-version=2016-06-01" \
-  --body '{"request":{"method":"get","path":"/flowbot/actions/listchats/chattypes/group/topic/isDefined/expandmembers/false"}}' \
-  | jq -r --arg name "$CHAT_NAME" '[.response.body.value[]? | select(.topic == $name) | .id][0] // empty')
+az rest --method post --url "https://management.azure.com$TEAMS_ID/dynamicInvoke?api-version=2016-06-01" \
+  --body '{"request":{"method":"get","path":"/flowbot/actions/listchats/chattypes/all/topic/isDefined/expandmembers/false"}}' > chats.json
+CHAT_ID=$(jq -r --arg name "$CHAT_NAME" '[.response.body.value[]? | select(.topic == $name) | .id][0] // empty' chats.json)
 echo "チャット ID: ${CHAT_ID:-見つかりません}"
+# 見つからないときは、選べるチャットの名前かエラーを表示する
+if [ -z "$CHAT_ID" ]; then jq -r '.response.body | if .value then .value[].topic else . end' chats.json; fi
 ```
 
 チャット ID が表示されたら、Logic App を作ります。
