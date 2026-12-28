@@ -1,73 +1,77 @@
-# 仕様書：Azure テナント読み取りエージェント
+# 仕様書：ARM MCP サーバーで Azure テナントを読み取るエージェント
 
 ## 1. 概要
 
-Microsoft Foundry のプロンプトエージェント `azure-arm-reader` が、Azure テナント全体の構成・コスト・ポリシーなどを閲覧権限で読み取り、自然言語で回答する。アドバイスや設計の評価を求められた場合は、Microsoft の公式ドキュメント（Microsoft Learn）を情報源として、実際の構成と照らし合わせて回答する。書き込み操作は一切できない。
+Logic App が HTTP で質問を受け取り、Microsoft Foundry のプロンプトエージェント `azure-arm-mcp-reader` に調べさせて、自然言語の回答を返す。エージェントは Microsoft の ARM MCP サーバーを使って、Azure テナント全体の構成・コスト・ポリシーなどを閲覧権限で読み取る。サブスクリプションが多い環境でも回答できるように、Logic App は質問を管理グループや話題ごとに分け、複数のエージェントに同時に調べさせる。アドバイスや設計の評価を求められた場合は、Microsoft の公式ドキュメント（Microsoft Learn）を情報源として、実際の構成と照らし合わせて回答する。書き込み操作は一切できない。
 
 | 項目 | 内容 |
 | --- | --- |
 | 目的 | Azure 環境の状況を自然言語で問い合わせ、要約・推奨アクションを得る |
-| 呼び出し元 | Foundry プレイグラウンド、REST API、Logic Apps、Copilot Studio |
+| 呼び出し元 | Power Automate など、HTTP を呼べるもの |
 | 読み取り範囲 | 管理グループ配下のすべてのサブスクリプション（既定はテナントルート管理グループ＝テナント全体） |
 | 権限 | Reader のみ（読み取り専用） |
-| 固定費 | なし（モデルのトークン料金のみ） |
+| 認証 | 呼び出し元から Logic App は URL に含まれる署名。Logic App から先はマネージド ID。アプリ登録は不要 |
+| 固定費 | なし（モデルのトークン料金と Logic App の実行料金のみ） |
 
 ## 2. 構成
 
 | リソース | 名前（既定） | 種類 |
 | --- | --- | --- |
-| リソースグループ | `rg-arm-reader` | Microsoft.Resources/resourceGroups |
-| Foundry リソース | `armreader-<一意の値>` | Microsoft.CognitiveServices/accounts（kind: AIServices、SKU: S0） |
-| プロジェクト | `arm-reader` | Microsoft.CognitiveServices/accounts/projects（システム割り当てマネージド ID） |
-| モデルデプロイ | `gpt-6.1-terra` | Global Standard、容量は既定 3000（300 万トークン/分）。サブスクリプションの空き枠以下にする |
-| 接続 | `azure-arm-readonly` | カテゴリ OpenAPI、認証 ProjectManagedIdentity、対象・Audience は `https://management.azure.com` |
-| エージェント | `azure-arm-reader` | プロンプトエージェント |
+| リソースグループ | `rg-arm-mcp` | Microsoft.Resources/resourceGroups |
+| Foundry リソース | `armmcp-<一意の値>` | Microsoft.CognitiveServices/accounts（kind: AIServices、SKU: S0） |
+| プロジェクト | `arm-mcp` | Microsoft.CognitiveServices/accounts/projects（システム割り当てマネージド ID） |
+| モデルデプロイ | `gpt-6.1-terra` | エージェント用。Global Standard、容量は既定 3000（300 万トークン/分）。サブスクリプションの空き枠以下にする |
+| モデルデプロイ | `gpt-6-luna` | 振り分けとまとめ用。Global Standard、容量は既定 250 |
+| Logic App | `azure-arm-mcp-reader` | Microsoft.Logic/workflows（従量課金、システム割り当てマネージド ID） |
+| 接続 | `arm-mcp` | カテゴリ RemoteTool、認証 ProjectManagedIdentity、対象 `https://mcp.management.azure.com`、Audience `api://22bfbae3-f4e7-485f-be43-8cee15065084` |
+| エージェント | `azure-arm-mcp-reader` | プロンプトエージェント |
+| MCP ツール | `arm_mcp` | ARM MCP サーバー（`https://mcp.management.azure.com`、接続 `arm-mcp` で認証） |
 | MCP ツール | `microsoft_learn` | Microsoft Learn MCP Server（`https://learn.microsoft.com/api/mcp`、認証なし。接続リソースは作らない） |
+
+`22bfbae3-f4e7-485f-be43-8cee15065084` は ARM MCP サーバーのアプリ ID（Microsoft 提供、全テナント共通）。
 
 ## 3. 権限
 
 | 付与先 | ロール | スコープ | 用途 |
 | --- | --- | --- | --- |
 | プロジェクトのマネージド ID | Reader | 読み取り範囲の管理グループ（既定はテナントルート） | 読み取り範囲全体の読み取り |
+| Logic App のマネージド ID | Foundry User | Foundry リソース | モデルとエージェントの呼び出し |
+| Logic App のマネージド ID | Reader | 読み取り範囲の管理グループ | 管理グループごとのサブスクリプション数の取得 |
 | 構築者 | Foundry User | Foundry リソース | エージェントの作成・実行 |
-| 呼び出し元（Logic Apps など） | Foundry User | Foundry リソース | エージェントの実行 |
 
-読み取り専用は次の 3 層で担保する。
+Foundry は接続の Audience でマネージド ID のトークンを取り、ARM MCP サーバーに渡す。ARM MCP サーバーは、そのマネージド ID の権限（Azure RBAC）で ARM を呼ぶ。テナントに ARM MCP サーバーのサービスプリンシパルを作る必要はなく、`MCP.Access` の同意やアプリロールの割り当ても不要。
 
-1. **権限**：マネージド ID に付けるのは Reader（`*/read` のみ）だけ。書き込み、起動・停止、キーの取得（listKeys など）は Azure が拒否する。
-2. **ツール定義**：OpenAPI 定義には決まったパスへの GET と、読み取り用クエリの POST（Resource Graph、コスト集計）しか含めない。PUT・PATCH・DELETE や任意のパスへの呼び出しは定義上存在しない。
+読み取り専用は次の 4 層で担保する。
+
+1. **権限**：Azure の読み取り範囲に対してマネージド ID に付けるのは Reader（`*/read` のみ）だけ。書き込み系のツールが呼ばれても、Azure が `AuthorizationFailed` で拒否する。
+2. **ツールの許可**：`allowed_tools` で読み取り系の 8 ツールだけを許可する。書き込み系のツール（`create_or_update_resource`、`create_or_update_resource_group`、`execute_resource_action`、`create_deployment`、`cancel_deployment`）は許可しない。
 3. **指示文**：読み取り以外の操作を禁止し、依頼されても実行しない。
+4. **振り分け**：操作の依頼は、エージェントを呼ばずに Logic App が断る。
 
 Microsoft Learn の MCP ツールは公式ドキュメントの検索・閲覧だけを行い、Azure 環境にはアクセスしない。
 
-マネージド ID に Reader 以外のロールを付けてはならない。
+マネージド ID に、上の表以外のロールを付けてはならない。
+
+Logic App の URL を知っていれば、誰でもテナントの情報を質問できる。URL は秘密情報として扱い、漏れたときは Logic App のアクセスキーを再生成する。
 
 ## 4. ツール仕様
 
-OpenAPI 定義：README の手順 4 で作る `spec.json`（OpenAPI 3.0.3、サーバー `https://management.azure.com`）
+MCP ツール `arm_mcp`（ARM MCP サーバー）
 
-OpenAPI 定義は、エージェントが呼んでよい API の一覧と使い方を書いたもの。エージェントはここに定義された API しか呼べない。各 API の `description` を読んで使う API を選び、パラメーターや本文（KQL など）を埋める。Foundry はそのリクエストに、接続 `azure-arm-readonly`（プロジェクトのマネージド ID）のトークンを付けて ARM に送る。
+| ツール | 用途 |
+| --- | --- |
+| generate_query | 自然言語から Resource Graph の KQL を作る |
+| validate_query | KQL の構文・プロパティを実行前に検証する |
+| execute_query | Resource Graph の KQL を実行する。リソースの一覧・件数・設定、サブスクリプション、管理グループ、ポリシーと準拠状況、ロール割り当て、Advisor、バックアップ、過去 14 日の変更履歴など |
+| get_resource | ARM の任意のパスを GET する。リソースの詳細、管理グループの階層、メトリック、アクティビティログなど |
+| query_costs | Cost Management のコスト集計 |
+| list_resource_and_action_types | リソースの種類、API バージョン、操作の一覧 |
+| get_resource_type_schema | リソースの種類のスキーマ（プロパティの定義） |
+| get_retail_prices | Azure の小売価格（公開価格） |
 
-| 操作 | メソッドとパス | api-version | 用途 |
-| --- | --- | --- | --- |
-| queryResourceGraph | POST `/providers/Microsoft.ResourceGraph/resources` | 2024-04-01 | KQL によるテナント横断検索。リソースの一覧・件数・設定、サブスクリプション、リソースグループ、管理グループの階層、ポリシーと準拠状況、ロール割り当て、Advisor、Defender for Cloud、リソースの正常性、バックアップ、過去 14 日の変更履歴。1 回最大 1000 行、`$skipToken` で続きを取得 |
-| queryCost | POST `/subscriptions/{subscriptionId}/providers/Microsoft.CostManagement/query` | 2023-11-01 | 1 サブスクリプションのコスト集計。実績・償却、期間（今月または 1 年以内の任意期間）、粒度（合計・日別・月別）、グループ化（最大 2 つ）、フィルター（ディメンションかタグのどちらか 1 つ） |
-| queryCostManagementGroup | POST `/providers/Microsoft.Management/managementGroups/{managementGroupId}/providers/Microsoft.CostManagement/query` | 2023-11-01 | 管理グループ配下の全サブスクリプションのコストを 1 回で集計（EA のみ）。サブスクリプション別・サービス別・リソースグループ別のグループ化、サブスクリプションでの絞り込みができる。そのほかは queryCost と同じ |
-| listMetricDefinitions | GET `/{resourceId}/providers/Microsoft.Insights/metricDefinitions` | 2018-01-01 | リソースが対応するメトリック名の一覧 |
-| getMetrics | GET `/{resourceId}/providers/Microsoft.Insights/metrics` | 2023-10-01 | メトリックの値。平均・最小・最大・合計・件数を常にすべて取得する |
-| getActivityLog | GET `/subscriptions/{subscriptionId}/providers/Microsoft.Insights/eventtypes/management/values` | 2015-04-01 | アクティビティログ（過去 90 日、誰がいつ何をしたか）。取得する列は固定、1 回 50 件まで。14 日以内の変更は Resource Graph の resourcechanges で調べる |
+`require_approval` は `never`（呼び出しごとの承認なし）。上記以外のツール（書き込み系、デプロイ、価格表のダウンロードなど）は `allowed_tools` で許可しない。
 
-ツールが 1 回でもエラーを返すと回答全体が失敗する（9 章）ため、誤った呼び出しを定義上できないようにする。使い方の注意は指示文ではなく、各操作の説明（`description`）に書く。
-
-- `api-version` と固定のクエリパラメーター（メトリックの `aggregation`、アクティビティログの `$select`）はパスに直接書き、モデルに指定させない。
-- 選べる値は候補（`enum`）に絞る（コストの期間・粒度・ディメンション名、メトリックの `interval` など）。
-- 汎用の GET は定義しない。管理グループの階層、ロール割り当て、ポリシー、Advisor などは Resource Graph で読む。
-- Resource Graph の KQL は、実在する列、対応する演算子、dynamic 型の変換、列名の付け方を `query` の説明に書く。
-- 複数のサブスクリプションや管理グループのコストは、queryCostManagementGroup で 1 回で取る。管理グループ単位の集計は EA（Enterprise Agreement）でしか使えず、それ以外ではエラーになるため、配下に EA のサブスクリプション（quotaId が EnterpriseAgreement または MSDNDevTest で始まる）があるかを判定する KQL を説明に書き、あるときだけ呼ばせる（結果は EA のサブスクリプション分）。EA がない場合は、サブスクリプションごとに queryCost で取得して合計する。作成から 2 日以内のサブスクリプション（Resource Graph の resourcecontainerchanges で判定）と、Cost Management が対応していないオファー（quotaId が Sponsored、AzureForStudents、DreamSpark、Default で始まるもの）は、呼ぶとエラーになるため、判定用の KQL を説明に書いて呼ぶ前に除外させ、金額を出せないと回答させる。
-- queryCost と queryCostManagementGroup には固定値の `ClientType` ヘッダーを付ける。付けないと、同じテナントでヘッダーを付けない他のクライアントと呼び出し回数の上限を共有し、429 になりやすい。
-- メトリック名は listMetricDefinitions で調べてから指定させる。
-
-`resourceId` は先頭のスラッシュなしで渡す（URL エンコードしない設定）。
+ARM MCP サーバーは、ARM のエラーをツールの結果（`isError`）として返す。Foundry の回答全体は失敗せず、モデルはエラーの内容を見て呼び方を変えたり、取得できなかったことを回答に書いたりできる。
 
 MCP ツール `microsoft_learn`（Microsoft Learn MCP Server）
 
@@ -76,7 +80,7 @@ MCP ツール `microsoft_learn`（Microsoft Learn MCP Server）
 | microsoft_docs_search | 公式ドキュメントの検索（タイトル、本文の抜粋、URL を返す） |
 | microsoft_docs_fetch | ドキュメントのページ全体の取得 |
 
-`require_approval` は `never`（呼び出しごとの承認なし）、`allowed_tools` で上記 2 つに限定する。
+`require_approval` は `never`、`allowed_tools` で上記 2 つに限定する。
 
 ## 5. エージェント仕様
 
@@ -84,85 +88,124 @@ MCP ツール `microsoft_learn`（Microsoft Learn MCP Server）
 | --- | --- |
 | 種類 | プロンプトエージェント |
 | モデル | gpt-6.1-terra（2026-10-26） |
-| 指示文 | README の手順 4 で作る `instructions.md`。`{{MANAGEMENT_GROUP_ID}}` は構築時に管理グループ ID（既定はテナント ID）に置換する |
-| ツール | OpenAPI ツール `azure_arm`（6 操作）、MCP ツール `microsoft_learn`（公式ドキュメントの検索・取得） |
+| 指示文 | README の手順 4 でエージェントの定義に直接書く。管理グループ ID（既定はテナント ID）は構築時に埋め込む |
+| ツール | MCP ツール `arm_mcp`（8 ツール）、MCP ツール `microsoft_learn`（公式ドキュメントの検索・取得） |
 | 回答 | 質問と同じ言語。読み取ったデータに基づいて答える |
 
-指示文は短くし、例外的なルールは書かない。API の使い方は OpenAPI 定義（4 章）に書く。指示文のルールは次の 6 つ。
+指示文は短くし、例外的なルールは書かない。指示文のルールは次の 7 つ。
 
-- 対象は管理グループ配下のすべてのサブスクリプション。範囲の指定がない質問は全体を対象にする。
-- azure_arm で実際のデータを読み、その結果に基づいて答える。取得できなかった情報はその旨を書く。
-- 作成・変更・削除・起動・停止などの操作は、依頼されても行わず、読み取り専用であることを伝える。
-- アドバイスやベストプラクティスを求められたら、公式ドキュメントを調べ、実際の構成と照らし合わせて答える。参照した URL を示す。
-- ツールの呼び出しは 1 回の回答で 5 回まで。足りなければその時点の結果で答え、続きは次の質問として提案する（トークン/分の上限に当たって回答が失敗するのを防ぐ）。
-- 質問と同じ言語で答える。
+- arm_mcp で Azure を読み取って答える。対象は管理グループ配下のすべてのサブスクリプション。
+- サブスクリプションなどの名前は、ツールで ID を調べてから使う。
+- 複数のサブスクリプションのコストは、サブスクリプションごとではなく管理グループ単位でまとめて取得する。
+- 先月との比較は、今月の昨日までと、先月の同じ日付までで比べる。
+- ツールの呼び出しは 1 回の回答で 5 回まで（generate_query と validate_query は数えない）。足りなければその時点の結果で答え、続きは次の質問として提案する（トークン/分の上限に当たって回答が失敗するのを防ぐ）。
+- 読み取り以外の操作は行わず、読み取り専用であることを伝える。
+- アドバイスやベストプラクティスを求められたら、microsoft_learn で公式ドキュメントを調べ、実際の構成と照らし合わせて答える。参照した URL を示す。
 
-## 6. モデル
+## 6. Logic App 仕様
+
+| 順番 | 処理 | 内容 |
+| --- | --- | --- |
+| 1 | 規模の取得 | Resource Graph で、管理グループごとのサブスクリプション数を取得する |
+| 2 | 会話の用意 | `conversation_id` がなければ、Foundry の会話を新しく作る |
+| 3 | 振り分け | gpt-6-luna が、質問と 1 の結果を見て調査の分け方を決める |
+| 4 | 調査 | 分けた数だけエージェントを同時に実行する（最大 5） |
+| 5 | まとめ | 分けたときだけ、gpt-6-luna が結果を 1 つにまとめる。分けなかったときは、エージェントの回答をそのまま使う |
+| 6 | 応答 | 回答を返し、会話に保存する |
+
+振り分けのルール
+
+| 質問 | 分け方 |
+| --- | --- |
+| 件数・一覧・合計・上位を出すだけ | 対象がいくつあっても分けない |
+| 比べる管理グループやサブスクリプション、またはコストとポリシーのように分野の違う質問が並んでいる | それぞれに分ける |
+| 全サブスクリプションについて、サービスやリソースまで掘り下げて増減や原因を調べる | 管理グループごとに分ける。小さい管理グループは 1 つにまとめる |
+| 作成・変更・削除などの操作の依頼、Azure に関係のない質問 | エージェントを呼ばずに断る |
+
+- エージェントには元の質問をそのまま渡し（続けての質問では、足りない言葉だけ補う）、担当する範囲だけを書き足す。
+- エージェントはバックグラウンドで実行し、10 秒ごとに完了を確かめる。1 回の実行は最大 10 分。
+- 失敗したら 60〜120 秒あけて、合計 3 回まで実行する。それでも失敗した範囲は、調べられなかったことと理由を回答に書く。
+
+## 7. モデル
 
 | モデル | 版 | 用途 | 入力 / 出力（$/100 万トークン） | 1 回の質問の目安 |
 | --- | --- | --- | --- | --- |
-| gpt-6.1-terra（既定） | 2026-10-26 | 日常的な質問・レポート | $1 / $5 | 約 5 円 |
-| gpt-6.2-sol | 2026-11-17 | 複雑な調査で精度を上げたいとき | $2 / $10 | 約 11 円 |
-| gpt-6-luna | 2026-09-22 | 定型レポートを最安で回したいとき | $0.10 / $0.50 | 約 0.5 円 |
+| gpt-6-luna | 2026-09-22 | 振り分けとまとめ | $0.1 / $0.5 | 1 円未満 |
+| gpt-6.1-terra（既定） | 2026-10-26 | エージェント。日常的な質問・レポート | $1 / $5 | 約 5 円 |
+| gpt-6.2-sol | 2026-11-17 | エージェント。複雑な調査で精度を上げたいとき | $2 / $10 | 約 11 円 |
 
-- 目安は入力 3 万・出力 1 千トークン、1 ドル 150 円の概算。価格は Global Standard の公開価格（2026 年 12 月上旬時点）。
+- エージェントの目安は、分けないときの入力 3 万・出力 1 千トークン、1 ドル 150 円の概算。分けたときは、分けた数だけかかる。価格は Global Standard の公開価格（2026 年 12 月上旬時点）。
+- gpt-6.2-sol は、呼び出し時に `safety_identifier`（利用者を識別する値）を指定しないとエラーになる。使うときは、手順 5 の `Start` の `body` に加える。
 - GPT-6 系は Global Standard と Data Zone（米国・EU）のみ。Global Standard では処理が日本以外のリージョンで行われる可能性がある。
-- エージェントは 1 回の質問で複数回モデルを呼び、同じ会話では過去のやり取りも毎回送るため、トークン/分の消費が大きい。容量が小さいと 429 エラーになるため、空き枠の範囲で大きく取る（既定 3000）。Global Standard は従量課金のため、容量を大きくしても料金は変わらない。
+- 小さいモデル（mini 系など）は、名前から ID を調べずに利用者へ聞き返すなど、回答の質が下がる。
+- エージェントは 1 回の質問で複数回モデルを呼び、ツールの結果をそのままモデルに渡すため、トークン/分の消費が大きい。容量が小さいと 429 エラーになるため、空き枠の範囲で大きく取る（既定 3000）。Global Standard は従量課金のため、容量を大きくしても料金は変わらない。
 - 話題が変わったら新しい会話で質問すると、送るトークンが減り 429 になりにくい。
 
-## 7. 呼び出し方法
+## 8. 呼び出し方法
 
-| 方法 | 内容 |
-| --- | --- |
-| プレイグラウンド | Foundry ポータルでエージェントを開いて質問する |
-| REST | `POST {プロジェクトのエンドポイント}/openai/v1/responses`。トークンの対象は `https://ai.azure.com`。本文に `input` と `agent_reference`（`{"type":"agent_reference","name":"azure-arm-reader"}`）を指定する |
-| Logic Apps | コネクタ「Azure AI Foundry Agent Service」の Invoke Prompt Agent。認証は Logic Apps のマネージド ID（Foundry User が必要） |
-| Copilot Studio | このエージェントを接続先として追加する（Copilot クレジットを消費） |
+Logic App の URL に POST する。
 
-プロジェクトのエンドポイントは `https://<Foundry リソース名>.services.ai.azure.com/api/projects/arm-reader`。
+| 向き | 項目 | 内容 |
+| --- | --- | --- |
+| 要求 | `question` | 質問（必須） |
+| 要求 | `conversation_id` | 続けて質問するときに、前の応答の値を指定する |
+| 応答（200） | `answer` | 回答（Markdown） |
+| 応答（200） | `conversation_id` | 会話の ID |
+| 応答（500） | `error` | エラーの内容 |
 
-## 8. 読める範囲
+最初に 202 と `Location` ヘッダーを返す。呼び出し元は、その URL を 202 以外が返るまで GET する。Power Automate の HTTP アクションは、これを自動で行う（「非同期パターン」が既定で有効）。Power Automate の HTTP アクションにはプレミアムのライセンスが必要。
+
+エージェントだけを確かめるときは、Foundry ポータルのプレイグラウンドで質問する。
+
+## 9. 読める範囲
 
 | 対象 | 可否 |
 | --- | --- |
 | リソースの設定・構成、管理グループ、サブスクリプション | 読める |
-| Azure Policy（割り当て、定義、準拠状況、除外） | 読める |
+| Azure Policy（割り当て、定義、最新の準拠状況、除外） | 読める。過去の準拠状況との比較はできない |
 | Advisor、Defender for Cloud、リソースの正常性、バックアップ、ロール割り当て、過去 14 日の変更履歴 | 読める（Resource Graph） |
-| メトリック、アクティビティログ（過去 90 日） | 読める |
-| コスト | EA は管理グループ単位で、配下の全サブスクリプションを 1 回で読める。EA 以外はサブスクリプション単位で読み、範囲全体はサブスクリプションごとに取得して合計する（1 回の回答で 10 サブスクリプションまで） |
-| Resource Graph にない ARM の情報（予算、App Service の一部の設定など） | 読めない（汎用の GET を定義していない） |
-| Entra ID のユーザー・グループ | 読めない（Microsoft Graph が必要） |
+| Resource Graph にない ARM の情報（予算、メトリックなど） | 読める（get_resource） |
+| アクティビティログ | 読めるが、結果が大きいと 429 になる（10 章） |
+| コスト | EA は管理グループ単位で、配下の全サブスクリプションを 1 回で読める。EA 以外はサブスクリプション単位で読み、管理グループ単位はサブスクリプションごとに取得して合計する |
+| Azure の小売価格 | 読める |
+| Entra ID のユーザー・グループ（割り当て先が削除済みかどうかを含む） | 読めない（Microsoft Graph が必要） |
 | データプレーン（Key Vault のシークレット、Storage の中身など） | 読めない |
 
-## 9. 制約と既知の挙動
+## 10. 制約と既知の挙動
 
 | 事象 | 内容 | 対処 |
 | --- | --- | --- |
-| ツールのエラーで回答全体が失敗 | Foundry のエージェントは、ツールが 4xx/5xx を返すと回答全体を `tool_user_error` で打ち切る。モデルは再試行できない | 誤った呼び出しを OpenAPI 定義でできなくする（4 章）。それでも失敗したら聞き直す。自動で立て直すには API Management などを中継に置き、エラーを 200 で返す構成が必要（本構成では未採用） |
-| コスト集計の制限 | Cost Management は呼び出し回数の上限が厳しい（目安：同じスコープに 1 分 4 回、テナントで 1 分 20 回）。`ClientType` ヘッダーを付けないクライアントどうしで共有する上限もあり、すぐ 429 になる | EA は管理グループ単位でまとめて取る（1 回の回答で 5 回まで）。EA 以外は、1 回の回答で同じサブスクリプションは 3 回、全体で 10 回まで（定義の説明に記載）。どちらも `ClientType` ヘッダーを付ける。続けて聞く場合は 1 分程度あける |
-| Cost Management が対応していないサブスクリプション | 作成直後で Cost Management に反映される前のサブスクリプションや、対応していないオファーのサブスクリプションは、コストの取得がエラーになる | 作成から 2 日以内のサブスクリプションと対応していないオファーは、呼ぶ前に除外し、金額を出せないと回答する（定義の説明に記載）。2 日を過ぎても反映されていない場合は失敗する |
-| コスト集計の行数 | 1 回で取れるのは約 1000 行。サブスクリプション別×日別などは途中で切れる | 月別にする・グループを減らす・絞り込む。管理グループ単位でリソースグループ別に集計するときは、先にコストの多いサブスクリプションを調べ、そのサブスクリプションに絞る（定義の説明に記載） |
-| モデルの 429 | 容量（トークン/分）不足。全体を調べる質問は 1 回で数万〜十数万トークンを使う | 容量を上げる |
+| ARM MCP サーバーの提供状況 | プレビュー。ツールの名前や挙動が変わる可能性がある | 変わったら `allowed_tools` と指示文を見直す |
+| 接続の作成直後 | 約 2 分は `tool_server_error` になる。Foundry が接続情報を 2 分キャッシュするため | 待ってから質問する |
+| 認証方式 | 使えるのはプロジェクトのマネージド ID だけ。ユーザー委任（UserEntraToken）は、ツール一覧の取得で失敗する | マネージド ID を使う |
+| 管理グループ単位のコスト | 管理グループのスコープでの集計は EA だけが対象で、EA 以外ではエラーになる | EA 以外では、サブスクリプションを指定して質問する |
+| Cost Management が対応していないサブスクリプション | 作成直後で Cost Management に反映される前のサブスクリプションや、対応していないオファーのサブスクリプションは、コストの取得がエラーになる | そのサブスクリプションだけ金額を出せないと回答し、ほかのサブスクリプションで答える |
+| 当日のコスト | 当日分のコストはまだ反映されていない | 先月との比較は昨日までで行う（指示文） |
+| コスト集計の制限 | Cost Management は呼び出し回数の上限が厳しく、すぐ 429 になる | 続けて聞く場合は 1 分程度あける |
+| 結果が大きい | ツールの結果はそのままモデルに渡る。アクティビティログなど結果が大きい API は、トークン/分の上限を超えて 429 になる。get_resource では `$select` などで列を絞れない | 14 日以内の変更は Resource Graph の変更履歴で調べる。容量を上げる |
+| モデルの 429 | 容量（トークン/分）不足。全体を調べる質問は 1 回で数万〜十数万トークンを使い、分けるとその数だけ増える | Logic App が間をあけてやり直す。続くときは容量を上げる |
 | 権限エラー（初回） | ロールの反映待ち（最大 10 分程度） | 待ってから再実行 |
-| MCP ツールのタイムアウト | MCP ツールの呼び出しは 100 秒でタイムアウトする | 通常のドキュメント検索では問題にならない |
-| アクティビティログの応答が大きい | 1 件 2〜3 KB（呼び出し元のトークン情報を含み、省けない） | 1 回 50 件まで。14 日以内の変更は Resource Graph の resourcechanges で調べる（定義の説明に記載） |
-| Resource Graph の結果が大きい | トークン料金が増える。1 回の取得は最大 1000 行 | 必要な列だけに絞り、件数は summarize で取る（定義の説明に記載） |
+| MCP ツールのタイムアウト | MCP ツールの呼び出しは 100 秒でタイムアウトする | 通常の質問では問題にならない |
+| Logic App の時間制限 | 従量課金の Logic App は、HTTP の要求を 2 分で打ち切る | エージェントをバックグラウンドで実行し、応答は非同期（202）にする |
+| Logic App の実行履歴 | 質問と回答が実行履歴に残り、Logic App を閲覧できる人に見える | Logic App の閲覧権限を必要な人に絞る |
 
-## 10. 費用
+## 11. 費用
 
 | 項目 | 費用 |
 | --- | --- |
 | Foundry リソース・プロジェクト・接続・エージェント | なし |
-| モデル | 使用したトークン分のみ（6 章の目安を参照） |
+| モデル | 使用したトークン分のみ（7 章の目安を参照） |
 | ARM・Resource Graph・Cost Management の API | なし |
 | Microsoft Learn MCP Server | なし |
+| Logic App | 実行したアクションの数に応じた従量課金。分けた数と待ち時間が増えるほど、アクションの数が増える |
 
-## 11. 運用
+## 12. 運用
 
 | 作業 | 方法 |
 | --- | --- |
-| 構築 | README の構築手順 1〜4 |
-| 指示文・ツール定義の変更 | README の手順 4 の該当ブロックを書き換え、手順 1、手順 2 の `ACCOUNT_ID=`・`PROJECT_ID=` の行、手順 4 を実行（エージェントの新しいバージョンが作られる） |
-| モデルの変更 | 新しいモデルをデプロイし、`MODEL` を変えて README の手順 4 を実行 |
-| 読み取り範囲の変更 | 古い Reader の割り当てを削除して新しい管理グループに付け直し、`MG_ID` を変えて README の手順 4 を実行 |
+| 構築 | README の構築手順 1〜5 |
+| 指示文・ツールの変更 | README の手順 1 を実行し、手順 4 のブロックを書き換えて実行（エージェントの新しいバージョンが作られる） |
+| 振り分け・まとめの変更 | README の手順 1 を実行し、手順 5 のブロックを書き換えて実行 |
+| モデルの変更 | 新しいモデルをデプロイし、`MODEL` を変えて README の手順 4、`ROUTER_MODEL` を変えて手順 5 を実行 |
+| 読み取り範囲の変更 | 古い Reader の割り当てを削除して新しい管理グループに付け直し、`MG_ID` を変えて README の手順 4 と 5 を実行 |
 | 削除 | README の削除手順（Reader の割り当て、リソースグループ、論理削除された Foundry リソース） |

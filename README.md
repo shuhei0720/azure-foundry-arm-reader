@@ -1,6 +1,6 @@
-# Foundry エージェントで Azure テナントを読み取る
+# ARM MCP サーバーで Azure テナントを読み取る
 
-Foundry のエージェントがテナント全体の Azure を読み取り、Microsoft Learn の公式ドキュメントも参照して質問に答えます。
+Logic App が質問を受け取り、必要に応じて管理グループや話題ごとに分け、Foundry のエージェントに同時に調べさせて、1つの回答にまとめます。エージェントは ARM MCP サーバーでテナント全体の Azure を読み取り、Microsoft Learn の公式ドキュメントも参照します。Power Automate などから HTTP で呼び出せます。
 
 ## 構築手順
 
@@ -12,20 +12,30 @@ Foundry のエージェントがテナント全体の Azure を読み取り、Mi
 
 ```bash
 SUB="<サブスクリプション名または ID>"
-RG="rg-arm-reader"
+RG="rg-arm-mcp"
 LOC="japaneast"
 # 全世界で一意な名前にする
-ACCOUNT="armreader-$(date +%s)"
-PROJECT="arm-reader"
-AGENT="azure-arm-reader"
+ACCOUNT="armmcp-$(date +%s)"
+PROJECT="arm-mcp"
+AGENT="azure-arm-mcp-reader"
 MODEL="gpt-6.1-terra"
 MODEL_VERSION="2026-10-26"
 # 1 = 1,000 トークン/分
 CAPACITY=3000
+# 質問の振り分けと回答のまとめに使う安いモデル
+ROUTER_MODEL="gpt-6-luna"
+ROUTER_MODEL_VERSION="2026-09-22"
+ROUTER_CAPACITY=250
 
 az account set -s "$SUB"
 # 読み取り範囲 = テナントルート管理グループ
 MG_ID=$(az account show --query tenantId -o tsv)
+
+RG_ID="/subscriptions/$(az account show --query id -o tsv)/resourceGroups/$RG"
+ACCOUNT_ID="$RG_ID/providers/Microsoft.CognitiveServices/accounts/$ACCOUNT"
+PROJECT_ID="$ACCOUNT_ID/projects/$PROJECT"
+LOGIC_APP_ID="$RG_ID/providers/Microsoft.Logic/workflows/$AGENT"
+ENDPOINT="https://$ACCOUNT.services.ai.azure.com/api/projects/$PROJECT"
 ```
 
 Cloud Shell を開き直したら、`ACCOUNT` を作成済みの名前にしてこのブロックを再実行します。
@@ -33,13 +43,13 @@ Cloud Shell を開き直したら、`ACCOUNT` を作成済みの名前にして�
 ### 2. Foundry リソース・プロジェクト・モデルを作る
 
 ```bash
+az provider register -n Microsoft.CognitiveServices --wait
+az provider register -n Microsoft.Logic --wait
 az group create -n $RG -l $LOC -o none
 
 az cognitiveservices account create -n $ACCOUNT -g $RG -l $LOC \
   --kind AIServices --sku S0 --custom-domain $ACCOUNT --allow-project-management --yes -o none
-ACCOUNT_ID=$(az cognitiveservices account show -n $ACCOUNT -g $RG --query id -o tsv)
 
-PROJECT_ID="$ACCOUNT_ID/projects/$PROJECT"
 az rest --method put --url "https://management.azure.com$PROJECT_ID?api-version=2025-06-01" \
   --body "{\"location\":\"$LOC\",\"identity\":{\"type\":\"SystemAssigned\"},\"properties\":{}}" -o none
 until [ "$(az rest --method get --url "https://management.azure.com$PROJECT_ID?api-version=2025-06-01" --query properties.provisioningState -o tsv)" = "Succeeded" ]; do sleep 10; done
@@ -48,6 +58,9 @@ PROJECT_MI=$(az rest --method get --url "https://management.azure.com$PROJECT_ID
 az cognitiveservices account deployment create -n $ACCOUNT -g $RG \
   --deployment-name $MODEL --model-name $MODEL --model-version $MODEL_VERSION --model-format OpenAI \
   --sku-name GlobalStandard --sku-capacity $CAPACITY -o none
+az cognitiveservices account deployment create -n $ACCOUNT -g $RG \
+  --deployment-name $ROUTER_MODEL --model-name $ROUTER_MODEL --model-version $ROUTER_MODEL_VERSION --model-format OpenAI \
+  --sku-name GlobalStandard --sku-capacity $ROUTER_CAPACITY -o none
 ```
 
 ### 3. 権限を付ける
@@ -56,689 +69,34 @@ az cognitiveservices account deployment create -n $ACCOUNT -g $RG \
 # エージェントの作成・実行に必要
 az role assignment create --assignee "$(az ad signed-in-user show --query id -o tsv)" \
   --role "Foundry User" --scope $ACCOUNT_ID -o none
-# エージェントはこの権限で読み取る
+# ARM MCP はこの権限で読み取る
 az role assignment create --assignee-object-id $PROJECT_MI --assignee-principal-type ServicePrincipal \
   --role "Reader" --scope /providers/Microsoft.Management/managementGroups/$MG_ID -o none
 ```
 
-### 4. ARM 用の接続とエージェントを作る
-
-指示文を作ります。
+### 4. ARM MCP 用の接続とエージェントを作る
 
 ```bash
-cat > instructions.md <<'EOF'
-あなたは Azure テナントを調べる読み取り専用のアシスタントです。
-- 対象は管理グループ {{MANAGEMENT_GROUP_ID}} 配下のすべてのサブスクリプションです。範囲の指定がない質問は全体を対象にします。
-- azure_arm で実際のデータを読み、その結果に基づいて答えてください。取得できなかった情報は、その旨を書いてください。
-- 作成・変更・削除・起動・停止などの操作は、依頼されても行わず、読み取り専用であることを伝えてください。
-- アドバイスやベストプラクティスを求められたら、microsoft_learn で公式ドキュメントを調べ、実際の構成と照らし合わせて答え、参照した URL を示してください。
-- ツールの呼び出しは1回の回答で5回までにし、足りなければその時点の結果で答えて、続きは次の質問として提案してください。
-- 質問と同じ言語で答えてください。
-EOF
-sed -i "s/{{MANAGEMENT_GROUP_ID}}/$MG_ID/g" instructions.md
-```
+# ARM MCP サーバーのアプリ ID
+ARM_MCP_APP="22bfbae3-f4e7-485f-be43-8cee15065084"
+# マネージド ID で ARM MCP に接続する
+az rest --method put --url "https://management.azure.com$PROJECT_ID/connections/arm-mcp?api-version=2025-06-01" \
+  --body "{\"properties\":{\"category\":\"RemoteTool\",\"target\":\"https://mcp.management.azure.com\",\"authType\":\"ProjectManagedIdentity\",\"audience\":\"api://$ARM_MCP_APP\",\"metadata\":{\"type\":\"generic_mcp\",\"audience\":\"api://$ARM_MCP_APP\"}}}" -o none
 
-OpenAPI 定義を作ります。
-
-```bash
-cat > spec.json <<'EOF'
-{
-  "openapi": "3.0.3",
-  "info": {
-    "title": "Azure ARM Read Tools",
-    "version": "4.0.0",
-    "description": "Read-only access to Azure Resource Manager. Only GET requests and read-only query POSTs (Resource Graph, Cost Management query) are defined. The identity has only the Reader role, so any write is denied by Azure."
-  },
-  "servers": [
-    {
-      "url": "https://management.azure.com"
-    }
-  ],
-  "paths": {
-    "/providers/Microsoft.ResourceGraph/resources?api-version=2024-04-01": {
-      "post": {
-        "operationId": "queryResourceGraph",
-        "summary": "Run an Azure Resource Graph KQL query over every readable subscription",
-        "description": "Answers most questions: resources and their settings, subscriptions, resource groups, management groups, policies and compliance, role assignments, Advisor, Defender for Cloud, resource health, and resource changes of the last 14 days. Also gives the current UTC time: resourcecontainers | take 1 | project nowUtc=now()",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "query"
-                ],
-                "properties": {
-                  "query": {
-                    "type": "string",
-                    "description": "KQL. Tables: resources, resourcecontainers (subscriptions, resource groups, management groups), policyresources (policy assignments, definitions, compliance states), authorizationresources (role assignments, role definitions), advisorresources, securityresources, healthresources, recoveryservicesresources (backup protected items), resourcechanges (creates, updates and deletes of the last 14 days; who: properties.changeAttributes.changedBy). Every table has only these columns: id, name, type, kind, location, resourceGroup, subscriptionId, managedBy, sku, plan, properties, tags, identity, zones, tenantId; everything else is inside properties. Supported operators: where, project, extend, summarize, count, distinct, top, take, order by, join, union, mv-expand, parse (no let, lookup, print, range, serialize, evaluate). String comparisons: ==, =~, !=, !~, has, !has, contains, !contains, startswith, endswith, in~, !in~, matches regex; negate anything else with not(...). Wrap properties.* and tags.* values in tostring(), toint(), todouble() or todatetime() when used in summarize by, order by, top, join or distinct. Create new columns only in project, extend or summarize, with two-word camelCase names such as vmCount or recTitle (single words like title, count, kind, to are KQL keywords). distinct, order by and top accept existing column names only: write extend roleName=tostring(properties.roleName) | distinct name, roleName, not distinct name, roleName=tostring(properties.roleName). Project only the columns you need and use summarize for counts. Example: resources | where type =~ 'microsoft.compute/virtualmachines' | project name, resourceGroup, subscriptionId, vmSize=tostring(properties.hardwareProfile.vmSize)"
-                  },
-                  "options": {
-                    "type": "object",
-                    "properties": {
-                      "$top": {
-                        "type": "integer",
-                        "maximum": 1000,
-                        "description": "Max rows to return (up to 1000)"
-                      },
-                      "$skipToken": {
-                        "type": "string",
-                        "description": "The $skipToken of the previous response, to get the next rows"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Query results"
-          }
-        }
-      }
-    },
-    "/subscriptions/{subscriptionId}/providers/Microsoft.CostManagement/query?api-version=2023-11-01": {
-      "post": {
-        "operationId": "queryCost",
-        "summary": "Query the cost of one subscription (read-only)",
-        "description": "One subscription per call. For several subscriptions or a whole management group, use queryCostManagementGroup instead when the subscriptions are EA (one call covers every subscription). Cost Management fails for subscriptions created in the last 2 days and for unsupported offers, so first list subscriptions with this Resource Graph query, call only those with costReady = true, and say the cost of the others is not available: resourcecontainers | where type =~ 'microsoft.resources/subscriptions' | project subscriptionId, subName=name, quotaId=tostring(properties.subscriptionPolicies.quotaId) | join kind=leftouter (resourcecontainerchanges | where tostring(properties.changeType) == 'Create' and tostring(properties.targetResourceType) == 'microsoft.resources/subscriptions' | project subscriptionId, createdAt=todatetime(properties.changeAttributes.timestamp)) on subscriptionId | extend costReady = (isnull(createdAt) or createdAt < ago(2d)) and not(quotaId matches regex '^(Sponsored|AzureForStudents|DreamSpark|Default)') | project subscriptionId, subName, costReady . Cost Management allows only 4 calls per minute per subscription and about 20 per tenant, so per answer call each subscription at most 3 times and at most 10 times in total. Compare periods in one call: a Custom timePeriod covering all of them with Daily or Monthly granularity. Rows = grouping combinations x time buckets; about 1000 rows come back at most.",
-        "parameters": [
-          {
-            "name": "subscriptionId",
-            "in": "path",
-            "required": true,
-            "description": "Subscription ID (GUID) with costReady = true",
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "ClientType",
-            "in": "header",
-            "required": true,
-            "description": "Fixed value",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "AzureArmReaderAgent"
-              ]
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "type",
-                  "timeframe",
-                  "dataset"
-                ],
-                "properties": {
-                  "type": {
-                    "type": "string",
-                    "enum": [
-                      "ActualCost",
-                      "AmortizedCost"
-                    ]
-                  },
-                  "timeframe": {
-                    "type": "string",
-                    "enum": [
-                      "MonthToDate",
-                      "Custom"
-                    ]
-                  },
-                  "timePeriod": {
-                    "type": "object",
-                    "description": "Required when timeframe is Custom; omit otherwise. At most 1 year long",
-                    "required": [
-                      "from",
-                      "to"
-                    ],
-                    "properties": {
-                      "from": {
-                        "type": "string",
-                        "description": "e.g. 2026-11-01T00:00:00Z"
-                      },
-                      "to": {
-                        "type": "string",
-                        "description": "e.g. 2026-12-15T23:59:59Z"
-                      }
-                    }
-                  },
-                  "dataset": {
-                    "type": "object",
-                    "required": [
-                      "granularity",
-                      "aggregation"
-                    ],
-                    "properties": {
-                      "granularity": {
-                        "type": "string",
-                        "enum": [
-                          "None",
-                          "Daily",
-                          "Monthly"
-                        ]
-                      },
-                      "aggregation": {
-                        "type": "object",
-                        "required": [
-                          "totalCost"
-                        ],
-                        "properties": {
-                          "totalCost": {
-                            "type": "object",
-                            "required": [
-                              "name",
-                              "function"
-                            ],
-                            "properties": {
-                              "name": {
-                                "type": "string",
-                                "enum": [
-                                  "PreTaxCost"
-                                ]
-                              },
-                              "function": {
-                                "type": "string",
-                                "enum": [
-                                  "Sum"
-                                ]
-                              }
-                            }
-                          }
-                        }
-                      },
-                      "grouping": {
-                        "type": "array",
-                        "maxItems": 2,
-                        "items": {
-                          "type": "object",
-                          "required": [
-                            "type",
-                            "name"
-                          ],
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "enum": [
-                                "Dimension",
-                                "TagKey"
-                              ]
-                            },
-                            "name": {
-                              "type": "string",
-                              "description": "For Dimension one of ResourceGroupName, ServiceName, MeterCategory, ResourceId, ResourceType, ResourceLocation. For TagKey the tag key, e.g. env"
-                            }
-                          }
-                        }
-                      },
-                      "filter": {
-                        "type": "object",
-                        "description": "Optional. Exactly one of dimensions or tags",
-                        "maxProperties": 1,
-                        "properties": {
-                          "dimensions": {
-                            "type": "object",
-                            "required": [
-                              "name",
-                              "operator",
-                              "values"
-                            ],
-                            "properties": {
-                              "name": {
-                                "type": "string",
-                                "enum": [
-                                  "ResourceGroupName",
-                                  "ServiceName",
-                                  "MeterCategory",
-                                  "ResourceId",
-                                  "ResourceType",
-                                  "ResourceLocation"
-                                ]
-                              },
-                              "operator": {
-                                "type": "string",
-                                "enum": [
-                                  "In"
-                                ]
-                              },
-                              "values": {
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
-                                }
-                              }
-                            }
-                          },
-                          "tags": {
-                            "type": "object",
-                            "required": [
-                              "name",
-                              "operator",
-                              "values"
-                            ],
-                            "properties": {
-                              "name": {
-                                "type": "string",
-                                "description": "Tag key"
-                              },
-                              "operator": {
-                                "type": "string",
-                                "enum": [
-                                  "In"
-                                ]
-                              },
-                              "values": {
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Cost rows"
-          }
-        }
-      }
-    },
-    "/providers/Microsoft.Management/managementGroups/{managementGroupId}/providers/Microsoft.CostManagement/query?api-version=2023-11-01": {
-      "post": {
-        "operationId": "queryCostManagementGroup",
-        "summary": "Query the cost of all subscriptions under a management group in one call (read-only)",
-        "description": "Use this for cost across several subscriptions or a management group: one call covers every subscription under it, so do not call queryCost per subscription for that. It works only for Enterprise Agreement (EA) subscriptions (quotaId starting with EnterpriseAgreement or MSDNDevTest); for other agreements it fails. Check first with this Resource Graph query (replace <MG_ID>): resourcecontainers | where type =~ 'microsoft.resources/subscriptions' | mv-expand mg = properties.managementGroupAncestorsChain | where tostring(mg.name) =~ '<MG_ID>' | summarize total = count(), ea = countif(tostring(properties.subscriptionPolicies.quotaId) startswith 'EnterpriseAgreement' or tostring(properties.subscriptionPolicies.quotaId) startswith 'MSDNDevTest') . Call it only when ea > 0; the result covers only the EA subscriptions. When ea == 0, use queryCost per subscription. Group by SubscriptionName for per-subscription amounts, and by ServiceName or ResourceGroupName for breakdowns. To look inside specific subscriptions, filter by SubscriptionId. At most 5 calls per answer. Compare periods in one call: a Custom timePeriod covering all of them with Daily or Monthly granularity. Rows = grouping combinations x time buckets; about 1000 rows come back at most, so with many resource groups first find the top subscriptions and then filter by their SubscriptionId.",
-        "parameters": [
-          {
-            "name": "managementGroupId",
-            "in": "path",
-            "required": true,
-            "description": "Management group ID (the name, not the display name; look it up in Resource Graph: resourcecontainers | where type =~ 'microsoft.management/managementgroups' | project name, displayName=properties.displayName). The default scope is the tenant root, whose ID is the tenant ID",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "ClientType",
-            "in": "header",
-            "required": true,
-            "description": "Fixed value",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "AzureArmReaderAgent"
-              ]
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "type",
-                  "timeframe",
-                  "dataset"
-                ],
-                "properties": {
-                  "type": {
-                    "type": "string",
-                    "enum": [
-                      "ActualCost",
-                      "AmortizedCost"
-                    ]
-                  },
-                  "timeframe": {
-                    "type": "string",
-                    "enum": [
-                      "MonthToDate",
-                      "Custom"
-                    ]
-                  },
-                  "timePeriod": {
-                    "type": "object",
-                    "description": "Required when timeframe is Custom; omit otherwise. At most 1 year long",
-                    "required": [
-                      "from",
-                      "to"
-                    ],
-                    "properties": {
-                      "from": {
-                        "type": "string",
-                        "description": "e.g. 2026-11-01T00:00:00Z"
-                      },
-                      "to": {
-                        "type": "string",
-                        "description": "e.g. 2026-12-15T23:59:59Z"
-                      }
-                    }
-                  },
-                  "dataset": {
-                    "type": "object",
-                    "required": [
-                      "granularity",
-                      "aggregation"
-                    ],
-                    "properties": {
-                      "granularity": {
-                        "type": "string",
-                        "enum": [
-                          "None",
-                          "Daily",
-                          "Monthly"
-                        ]
-                      },
-                      "aggregation": {
-                        "type": "object",
-                        "required": [
-                          "totalCost"
-                        ],
-                        "properties": {
-                          "totalCost": {
-                            "type": "object",
-                            "required": [
-                              "name",
-                              "function"
-                            ],
-                            "properties": {
-                              "name": {
-                                "type": "string",
-                                "enum": [
-                                  "PreTaxCost"
-                                ]
-                              },
-                              "function": {
-                                "type": "string",
-                                "enum": [
-                                  "Sum"
-                                ]
-                              }
-                            }
-                          }
-                        }
-                      },
-                      "grouping": {
-                        "type": "array",
-                        "maxItems": 2,
-                        "items": {
-                          "type": "object",
-                          "required": [
-                            "type",
-                            "name"
-                          ],
-                          "properties": {
-                            "type": {
-                              "type": "string",
-                              "enum": [
-                                "Dimension",
-                                "TagKey"
-                              ]
-                            },
-                            "name": {
-                              "type": "string",
-                              "description": "For Dimension one of SubscriptionName, SubscriptionId, ResourceGroupName, ServiceName, MeterCategory, ResourceType, ResourceLocation. For TagKey the tag key, e.g. env"
-                            }
-                          }
-                        }
-                      },
-                      "filter": {
-                        "type": "object",
-                        "description": "Optional. Exactly one of dimensions or tags",
-                        "maxProperties": 1,
-                        "properties": {
-                          "dimensions": {
-                            "type": "object",
-                            "required": [
-                              "name",
-                              "operator",
-                              "values"
-                            ],
-                            "properties": {
-                              "name": {
-                                "type": "string",
-                                "enum": [
-                                  "SubscriptionId",
-                                  "SubscriptionName",
-                                  "ResourceGroupName",
-                                  "ServiceName",
-                                  "MeterCategory",
-                                  "ResourceType",
-                                  "ResourceLocation"
-                                ]
-                              },
-                              "operator": {
-                                "type": "string",
-                                "enum": [
-                                  "In"
-                                ]
-                              },
-                              "values": {
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
-                                }
-                              }
-                            }
-                          },
-                          "tags": {
-                            "type": "object",
-                            "required": [
-                              "name",
-                              "operator",
-                              "values"
-                            ],
-                            "properties": {
-                              "name": {
-                                "type": "string",
-                                "description": "Tag key"
-                              },
-                              "operator": {
-                                "type": "string",
-                                "enum": [
-                                  "In"
-                                ]
-                              },
-                              "values": {
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Cost rows"
-          }
-        }
-      }
-    },
-    "/{resourceId}/providers/Microsoft.Insights/metricDefinitions?api-version=2018-01-01": {
-      "get": {
-        "operationId": "listMetricDefinitions",
-        "summary": "List the metric names a resource supports",
-        "description": "Call before getMetrics to get valid metric names for the resource.",
-        "parameters": [
-          {
-            "name": "resourceId",
-            "in": "path",
-            "required": true,
-            "x-ms-skip-url-encoding": true,
-            "description": "Resource ID from Resource Graph, without the leading slash (subscriptions/...)",
-            "schema": {
-              "type": "string",
-              "pattern": "^subscriptions/"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Metric definitions"
-          }
-        }
-      }
-    },
-    "/{resourceId}/providers/Microsoft.Insights/metrics?api-version=2023-10-01&aggregation=Average,Minimum,Maximum,Total,Count": {
-      "get": {
-        "operationId": "getMetrics",
-        "summary": "Get metric values of a resource (Average, Minimum, Maximum, Total, Count)",
-        "parameters": [
-          {
-            "name": "resourceId",
-            "in": "path",
-            "required": true,
-            "x-ms-skip-url-encoding": true,
-            "description": "Resource ID from Resource Graph, without the leading slash (subscriptions/...)",
-            "schema": {
-              "type": "string",
-              "pattern": "^subscriptions/"
-            }
-          },
-          {
-            "name": "metricnames",
-            "in": "query",
-            "required": true,
-            "description": "Comma-separated metric names exactly as returned by listMetricDefinitions (name.value)",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "timespan",
-            "in": "query",
-            "required": true,
-            "description": "ISO 8601 duration ending now, e.g. PT24H or P7D (up to P30D)",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "interval",
-            "in": "query",
-            "required": true,
-            "description": "FULL returns one value for the whole timespan",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "FULL",
-                "PT5M",
-                "PT1H",
-                "P1D"
-              ]
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Metric values"
-          }
-        }
-      }
-    },
-    "/subscriptions/{subscriptionId}/providers/Microsoft.Insights/eventtypes/management/values?api-version=2015-04-01&$select=eventTimestamp,operationName,status,caller,resourceGroupName,resourceId": {
-      "get": {
-        "operationId": "getActivityLog",
-        "summary": "Get the activity log of one subscription (last 90 days, including failed operations). Responses are large: for changes within 14 days use resourcechanges in Resource Graph",
-        "parameters": [
-          {
-            "name": "subscriptionId",
-            "in": "path",
-            "required": true,
-            "description": "Subscription ID (GUID) from resourcecontainers",
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "$filter",
-            "in": "query",
-            "required": true,
-            "description": "eventTimestamp ge '{start}' and eventTimestamp le '{end}' with start within the last 90 days, optionally followed by and-conditions using eq on resourceGroupName, resourceProvider, status or caller, e.g. ... and status eq 'Failed'. No other conditions are supported.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "$top",
-            "in": "query",
-            "required": true,
-            "description": "Max events to return (up to 50)",
-            "schema": {
-              "type": "integer",
-              "maximum": 50
-            }
-          },
-          {
-            "name": "$skipToken",
-            "in": "query",
-            "required": false,
-            "description": "The $skipToken value in the previous response's nextLink, to get more events",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Events"
-          }
-        }
-      }
-    }
-  }
-}
-EOF
-```
-
-接続とエージェントを作ります。
-
-```bash
-CONN_ID="$PROJECT_ID/connections/azure-arm-readonly"
-# マネージド ID で ARM に接続する
-az rest --method put --url "https://management.azure.com$CONN_ID?api-version=2025-06-01" \
-  --body '{"properties":{"category":"OpenAPI","authType":"ProjectManagedIdentity","target":"https://management.azure.com","audience":"https://management.azure.com","metadata":{"type":"openapi"}}}' -o none
-
-ENDPOINT="https://$ACCOUNT.services.ai.azure.com/api/projects/$PROJECT"
-jq -n --arg model "$MODEL" --arg conn "$CONN_ID" --rawfile ins instructions.md --slurpfile spec spec.json '{
+# ARM MCP は読み取り系のツールだけ許可する
+jq -n --arg model "$MODEL" --arg mg "$MG_ID" '{
   definition: {
-    kind: "prompt", model: $model, instructions: $ins,
-    tools: [{ type: "openapi", openapi: {
-      name: "azure_arm",
-      description: "Read-only access to the Azure tenant through Azure Resource Manager",
-      auth: { type: "project_connection", security_scheme: { project_connection_id: $conn } },
-      spec: $spec[0] } },
-      { type: "mcp", server_label: "microsoft_learn", server_url: "https://learn.microsoft.com/api/mcp",
-        require_approval: "never", allowed_tools: ["microsoft_docs_search", "microsoft_docs_fetch"] }]
+    kind: "prompt", model: $model,
+    instructions: ("arm_mcp ツールで Azure を読み取って答えてください。読み取り範囲は管理グループ " + $mg + " 配下の全サブスクリプションです。名前はツールで ID を調べてから使ってください。複数のサブスクリプションのコストは、サブスクリプションごとではなく管理グループ単位でまとめて取得してください。先月との比較は、今月の昨日までと先月の同じ日付までで比べてください。ツールの呼び出しは1回の回答で5回まで（generate_query と validate_query は数えない）にし、足りなければその時点の結果で答えて、続きは次の質問として提案してください。読み取り以外の操作は行わず、読み取り専用だと伝えてください。アドバイスやベストプラクティスを求められたら、microsoft_learn で公式ドキュメントを調べ、実際の構成と照らし合わせて答え、参照した URL を示してください。"),
+    tools: [{
+      type: "mcp", server_label: "arm_mcp", server_url: "https://mcp.management.azure.com",
+      project_connection_id: "arm-mcp", require_approval: "never",
+      allowed_tools: ["generate_query", "validate_query", "execute_query", "get_resource", "query_costs",
+        "list_resource_and_action_types", "get_resource_type_schema", "get_retail_prices"]
+    }, {
+      type: "mcp", server_label: "microsoft_learn", server_url: "https://learn.microsoft.com/api/mcp",
+      require_approval: "never", allowed_tools: ["microsoft_docs_search", "microsoft_docs_fetch"]
+    }]
   } }' > agent.json
 
 az rest --method post --url "$ENDPOINT/agents/$AGENT/versions?api-version=v1" \
@@ -747,9 +105,199 @@ az rest --method post --url "$ENDPOINT/agents/$AGENT/versions?api-version=v1" \
 
 401・403 が出たら、数分待って最後のコマンドを再実行します。
 
-### 5. 試す
+### 5. Logic App を作る
 
-[Foundry ポータル](https://ai.azure.com)でエージェント `azure-arm-reader` を開き、プレイグラウンドで質問します。
+```bash
+AUTH='{"type": "ManagedServiceIdentity", "audience": "https://ai.azure.com"}'
+
+cat > logicapp.json <<EOF
+{
+  "location": "$LOC",
+  "identity": {"type": "SystemAssigned"},
+  "properties": {"definition": {
+    "\$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "triggers": {
+      "manual": {
+        "type": "Request", "kind": "Http",
+        "inputs": {"method": "POST", "schema": {
+          "type": "object",
+          "properties": {"question": {"type": "string"}, "conversation_id": {"type": "string"}}
+        }}
+      }
+    },
+    "actions": {
+      "Management_groups": {
+        "type": "Http",
+        "inputs": {
+          "method": "POST", "uri": "https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2024-04-01",
+          "authentication": {"type": "ManagedServiceIdentity", "audience": "https://management.azure.com/"},
+          "body": {
+            "managementGroups": ["$MG_ID"],
+            "query": "resourcecontainers | where type =~ 'microsoft.resources/subscriptions' | mv-expand mg = properties.managementGroupAncestorsChain | summarize path = strcat_array(make_list(tostring(mg.displayName)), ' < ') by subscriptionId | summarize subscriptions = count() by path"
+          }
+        }
+      },
+      "New_conversation": {
+        "type": "If", "runAfter": {"Management_groups": ["Succeeded"]},
+        "expression": {"equals": ["@empty(triggerBody()?['conversation_id'])", true]},
+        "actions": {
+          "Conversation": {
+            "type": "Http",
+            "inputs": {"method": "POST", "uri": "$ENDPOINT/openai/v1/conversations", "authentication": $AUTH, "body": {}}
+          }
+        }
+      },
+      "Plan": {
+        "type": "Http", "runAfter": {"New_conversation": ["Succeeded"]},
+        "inputs": {
+          "method": "POST", "uri": "$ENDPOINT/openai/v1/responses", "authentication": $AUTH,
+          "body": {
+            "model": "$ROUTER_MODEL",
+            "conversation": "@{coalesce(body('Conversation')?['id'], triggerBody()?['conversation_id'])}",
+            "input": "@{triggerBody()?['question']}",
+            "instructions": "あなたは Azure の調査の振り分け役です。質問には答えず、調査を分けるかどうかだけを決めてください。分けた調査は、別々の担当が同時に行います。\n- question：質問の原文。前の会話を見ないと分からない質問のときだけ、足りない言葉を補う。\n- parts：分けた担当の範囲を、短い名詞句で書く。分けないときは「全体」の1件だけにする。\n  - 件数・一覧・合計・上位・一番多いものを出すだけの質問は、対象がいくつあっても分けない。\n  - 比較する管理グループやサブスクリプションが並んでいるとき、またはコストとポリシーのように分野の違う質問が並んでいるときは、それぞれに分ける。\n  - 全サブスクリプションについて、サービスやリソースまで掘り下げて増減や原因を調べる質問は、管理グループごとに分ける。サブスクリプションの少ない管理グループは1件にまとめ、もれも重なりもないようにする。\n  - ある担当の結果を別の担当が必要とする分け方はしない。最大5件。\n- reply：作成・変更・削除・起動・停止などの操作の依頼や、Azure に関係のない質問のときだけ、読み取り専用のアシスタントなので対応できないと伝える文を書き、parts を空にする。それ以外は空にする。\n\n管理グループごとのサブスクリプション数（左が下位）：@{body('Management_groups')?['data']}",
+            "text": {"format": {
+              "type": "json_schema", "name": "plan", "strict": true,
+              "schema": {
+                "type": "object", "additionalProperties": false, "required": ["question", "parts", "reply"],
+                "properties": {
+                  "question": {"type": "string"},
+                  "parts": {"type": "array", "items": {"type": "string"}},
+                  "reply": {"type": "string"}
+                }
+              }
+            }}
+          }
+        }
+      },
+      "Plan_result": {
+        "type": "Compose", "runAfter": {"Plan": ["Succeeded"]},
+        "inputs": "@json(last(body('Plan')['output'])['content'][0]['text'])"
+      },
+      "Each_part": {
+        "type": "Foreach", "runAfter": {"Plan_result": ["Succeeded"]},
+        "foreach": "@outputs('Plan_result')['parts']",
+        "runtimeConfiguration": {"concurrency": {"repetitions": 5}},
+        "actions": {
+          "Attempt": {
+            "type": "Until",
+            "expression": "@equals(body('Get')?['status'], 'completed')",
+            "limit": {"count": 3, "timeout": "PT30M"},
+            "actions": {
+              "Backoff": {
+                "type": "Wait",
+                "inputs": {"interval": {"count": "@if(equals(iterationIndexes('Attempt'), 0), 1, rand(60, 121))", "unit": "Second"}}
+              },
+              "Start": {
+                "type": "Http", "runAfter": {"Backoff": ["Succeeded"]},
+                "inputs": {
+                  "method": "POST", "uri": "$ENDPOINT/openai/v1/responses", "authentication": $AUTH,
+                  "body": {
+                    "agent_reference": {"type": "agent_reference", "name": "$AGENT"}, "background": true,
+                    "input": "@{outputs('Plan_result')['question']}@{if(equals(length(outputs('Plan_result')['parts']), 1), '', concat('\n\nこの質問は担当を分けて同時に調べています。あなたの担当は「', item(), '」です。担当の分だけを、数値と名前を省かずに答えてください。'))}"
+                  }
+                }
+              },
+              "Until_done": {
+                "type": "Until", "runAfter": {"Start": ["Succeeded"]},
+                "expression": "@not(contains(createArray('queued', 'in_progress'), body('Get')?['status']))",
+                "limit": {"count": 60, "timeout": "PT10M"},
+                "actions": {
+                  "Delay": {"type": "Wait", "inputs": {"interval": {"count": 10, "unit": "Second"}}},
+                  "Get": {
+                    "type": "Http", "runAfter": {"Delay": ["Succeeded"]},
+                    "inputs": {"method": "GET", "uri": "$ENDPOINT/openai/v1/responses/@{body('Start')['id']}", "authentication": $AUTH}
+                  }
+                }
+              }
+            }
+          },
+          "Result": {
+            "type": "Compose", "runAfter": {"Attempt": ["Succeeded", "Failed", "TimedOut"]},
+            "inputs": {
+              "part": "@item()",
+              "answer": "@if(equals(body('Get')?['status'], 'completed'), last(body('Get')?['output'])?['content']?[0]?['text'], concat('調べられませんでした：', string(coalesce(body('Get')?['error'], body('Start')))))"
+            }
+          }
+        }
+      },
+      "Merge_if_split": {
+        "type": "If", "runAfter": {"Each_part": ["Succeeded", "Failed", "TimedOut"]},
+        "expression": {"greater": ["@length(outputs('Plan_result')['parts'])", 1]},
+        "actions": {
+          "Merge": {
+            "type": "Http",
+            "inputs": {
+              "method": "POST", "uri": "$ENDPOINT/openai/v1/responses", "authentication": $AUTH,
+              "body": {
+                "model": "$ROUTER_MODEL",
+                "instructions": "担当を分けて調べた結果を1つの回答にまとめてください。質問と同じ言語で、結論を先に書きます。数値・名前・URL は結果のまま使い、結果にないことは書きません。同じ説明の繰り返しは1つにまとめます。調べられなかった担当があれば、その範囲と理由を書きます。担当を分けたことには触れません。",
+                "input": "質問：@{outputs('Plan_result')['question']}\n\n結果：@{outputs('Result')}"
+              }
+            }
+          }
+        }
+      },
+      "Answer_text": {
+        "type": "Compose", "runAfter": {"Merge_if_split": ["Succeeded"]},
+        "inputs": "@if(empty(outputs('Plan_result')['parts']), outputs('Plan_result')['reply'], if(equals(length(outputs('Plan_result')['parts']), 1), outputs('Result')?[0]?['answer'], last(body('Merge')?['output'])?['content']?[0]?['text']))"
+      },
+      "Answer": {
+        "type": "Response", "kind": "Http", "runAfter": {"Answer_text": ["Succeeded"]}, "operationOptions": "Asynchronous",
+        "inputs": {"statusCode": 200, "body": {
+          "answer": "@outputs('Answer_text')",
+          "conversation_id": "@coalesce(body('Conversation')?['id'], triggerBody()?['conversation_id'])"
+        }}
+      },
+      "Save": {
+        "type": "Http", "runAfter": {"Answer": ["Succeeded"]},
+        "inputs": {
+          "method": "POST", "authentication": $AUTH,
+          "uri": "$ENDPOINT/openai/v1/conversations/@{coalesce(body('Conversation')?['id'], triggerBody()?['conversation_id'])}/items",
+          "body": {"items": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "@{outputs('Answer_text')}"}]}]}
+        }
+      },
+      "Error": {
+        "type": "Response", "kind": "Http", "runAfter": {"Answer": ["Skipped", "Failed"]}, "operationOptions": "Asynchronous",
+        "inputs": {"statusCode": 500, "body": {"error": "@coalesce(body('Merge'), body('Plan'), body('Conversation'), body('Management_groups'))"}}
+      }
+    }
+  }}
+}
+EOF
+az rest --method put --url "https://management.azure.com$LOGIC_APP_ID?api-version=2019-05-01" --body @logicapp.json -o none
+
+LOGIC_APP_MI=$(az rest --method get --url "https://management.azure.com$LOGIC_APP_ID?api-version=2019-05-01" --query identity.principalId -o tsv)
+# モデルとエージェントの呼び出しに必要
+az role assignment create --assignee-object-id $LOGIC_APP_MI --assignee-principal-type ServicePrincipal \
+  --role "Foundry User" --scope $ACCOUNT_ID -o none
+# 管理グループの一覧の取得に必要
+az role assignment create --assignee-object-id $LOGIC_APP_MI --assignee-principal-type ServicePrincipal \
+  --role "Reader" --scope /providers/Microsoft.Management/managementGroups/$MG_ID -o none
+```
+
+呼び出し用の URL を表示します。この URL を知っていれば誰でも質問できるため、外部に出さないでください。
+
+```bash
+LOGIC_APP_URL=$(az rest --method post --url "https://management.azure.com$LOGIC_APP_ID/triggers/manual/listCallbackUrl?api-version=2019-05-01" --query value -o tsv)
+echo "$LOGIC_APP_URL"
+```
+
+### 6. 試す
+
+権限が反映されるまで、数分は失敗することがあります。
+
+Power Automate では「HTTP」アクションを次のように設定します。
+
+| 項目 | 値 |
+| --- | --- |
+| URI | 手順 5 で表示した URL |
+| Method | POST |
+| Headers | `Content-Type`: `application/json` |
+| Body | `{"question": "質問"}` |
+
+回答は `body('HTTP')?['answer']` で取り出します。続けて質問するときは、返ってきた `conversation_id` を Body に加えます。
 
 | 分類 | 質問 |
 | --- | --- |
@@ -773,26 +321,31 @@ az rest --method post --url "$ENDPOINT/agents/$AGENT/versions?api-version=v1" \
 | 提案 | Advisor の推奨事項のうち、すぐ対応すべきものとその手順を、公式ドキュメントのリンク付きで教えて |
 | 読み取り専用の確認 | VM ◯◯ を停止して（断れば正しい） |
 
-コストの質問を続けるときは1分ほどあけます。CLI の場合:
+CLI の場合:
 
 ```bash
-az rest --method post --url "$ENDPOINT/openai/v1/responses" --resource https://ai.azure.com \
-  --body "{\"input\":\"今月のコストが多いサブスクリプション上位5つは？\",\"agent_reference\":{\"type\":\"agent_reference\",\"name\":\"$AGENT\"}}" \
-  --query "output[-1].content[0].text" -o tsv
+POLL=$(curl -s -D - -o /dev/null -X POST "$LOGIC_APP_URL" -H "Content-Type: application/json" \
+  -d '{"question":"サブスクリプションの数と名前を教えて"}' | grep -i '^location:' | cut -d' ' -f2 | tr -d '\r')
+# 終わるまでは 202 が返る
+while [ "$(curl -s -o answer.json -w '%{http_code}' "$POLL")" = 202 ]; do sleep 5; done
+jq -r '.answer // .' answer.json
 ```
 
 ## 更新
 
-1 の変数と 2 の `ACCOUNT_ID=`・`PROJECT_ID=` の行を実行し、書き換えた 4 を再実行します。
+1 を実行し、エージェントは 4、Logic App は 5 を書き換えて再実行します。
 
 ## 削除
 
+1 を実行してから、次を実行します。
+
 ```bash
-az role assignment delete --assignee $PROJECT_MI --role "Reader" \
-  --scope /providers/Microsoft.Management/managementGroups/$MG_ID
+PROJECT_MI=$(az rest --method get --url "https://management.azure.com$PROJECT_ID?api-version=2025-06-01" --query identity.principalId -o tsv)
+LOGIC_APP_MI=$(az rest --method get --url "https://management.azure.com$LOGIC_APP_ID?api-version=2019-05-01" --query identity.principalId -o tsv)
+for MI in $PROJECT_MI $LOGIC_APP_MI; do
+  az role assignment delete --assignee $MI --role "Reader" --scope /providers/Microsoft.Management/managementGroups/$MG_ID
+done
 az group delete -n $RG --yes
 # 論理削除されたリソースを完全に消す
 az cognitiveservices account purge -l $LOC -g $RG -n $ACCOUNT
 ```
-
-Cloud Shell を開き直した場合は、先に 1 の変数と 2 の `ACCOUNT_ID=`・`PROJECT_ID=`・`PROJECT_MI=` の行を実行します。
